@@ -2,25 +2,23 @@
 
 Example usage:
     from StarSim.core import SensorParams, SAOCatalog, BaseStarImage, ImageWithMeta
-    from StarSim.noise import GaussianNoise, SaltPepperNoise, MotionBlur
+    from StarSim.noise import GaussianNoise, SaltPepperNoise
     from StarSim.pipeline import Pipeline
 
     sensor = SensorParams(image_size=256, fov_deg=8.0)
     catalog = SAOCatalog('StarSim/assets/sao_sample_vmag6.2_th019.csv')
     stars = catalog.load()
 
+    # Motion blur is integrated into the renderer
     renderer = BaseStarImage()
-    img = renderer.generate_from_catalog(stars, sensor, ra_0=0.0, dec_0=0.0)
+    img = renderer.generate_from_catalog(
+        stars, sensor, ra_0=0.0, dec_0=0.0,
+        wx_rad_s=0.0175, wy_rad_s=0.0087, wz_rad_s=0.0, exposure_time_s=0.1
+    )
 
-    # Add motion blur params to extra
-    img.extra['wx_deg_s'] = 1.0
-    img.extra['wy_deg_s'] = 0.5
-    img.extra['exposure_time_s'] = 0.1
-
-    # Build and run pipeline
+    # Build and run noise pipeline (motion blur is NOT in pipeline)
     pipe = Pipeline()
     pipe.add(GaussianNoise(sigma=0.02))
-    pipe.add(MotionBlur(blur_sigma=1.0))
     result = pipe.run(img)
 
     # result.image is the final image, result.star_coords has the star positions
@@ -28,39 +26,61 @@ Example usage:
 
 from .core import (
     SensorParams,
+    PhysicsSensorParams,
     SAOCatalog,
     RandomCatalog,
     ProjectedStars,
     PSFInterface,
     GaussianPSF,
+    PhysicsGaussianPSF,
     BaseStarImage,
+    PhysicsStarImage,
     ImageWithMeta,
+    q_to_a,
+    q_dot,
+    rk4_kin,
+    create_sensor,
+    create_physics_sensor,
+    create_renderer,
 )
 from .noise import (
     BaseNoise,
     GaussianNoise,
     SaltPepperNoise,
     StrayLightNoise,
-    MotionBlur,
 )
 from .pipeline import Pipeline
 
 __all__ = [
-    # core
+    # core - sensor
     'SensorParams',
+    'PhysicsSensorParams',
+    # core - catalog
     'SAOCatalog',
     'RandomCatalog',
     'ProjectedStars',
+    # core - PSF
     'PSFInterface',
     'GaussianPSF',
+    'PhysicsGaussianPSF',
+    # core - renderer
     'BaseStarImage',
+    'PhysicsStarImage',
+    # core - attitude
+    'q_to_a',
+    'q_dot',
+    'rk4_kin',
+    # core - image
     'ImageWithMeta',
+    # core - factory
+    'create_sensor',
+    'create_physics_sensor',
+    'create_renderer',
     # noise
     'BaseNoise',
     'GaussianNoise',
     'SaltPepperNoise',
     'StrayLightNoise',
-    'MotionBlur',
     # pipeline
     'Pipeline',
 ]

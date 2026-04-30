@@ -169,15 +169,18 @@ class ProjectedStars:
         hr_id: ndarray of shape (N,) with HR catalog IDs
         valid: boolean mask indicating which stars project inside the image
         indices: original indices into the catalog array
+        inertial_vectors: ndarray of shape (N, 3) with unit sphere coords (x, y, z) in ICRF
     """
 
     def __init__(self, pixel_coords: np.ndarray, vmag: np.ndarray, hr_id: np.ndarray,
-                 valid: np.ndarray, indices: np.ndarray):
+                 valid: np.ndarray, indices: np.ndarray,
+                 inertial_vectors: np.ndarray = None):
         self.pixel_coords = pixel_coords
         self.vmag = vmag
         self.hr_id = hr_id
         self.valid = valid
         self.indices = indices
+        self.inertial_vectors = inertial_vectors  # shape (N, 3), unit sphere coords in ICRF
 
     @classmethod
     def from_catalog(cls, catalog_stars: np.ndarray, sensor, ra_0: float = 0.0,
@@ -206,7 +209,8 @@ class ProjectedStars:
                 vmag=np.zeros(0),
                 hr_id=np.zeros(0),
                 valid=np.zeros(0, dtype=bool),
-                indices=np.zeros(0, dtype=int)
+                indices=np.zeros(0, dtype=int),
+                inertial_vectors=np.zeros((0, 3))
             )
 
         indices = result[:, 0].astype(int)
@@ -218,4 +222,73 @@ class ProjectedStars:
         hr_id = catalog_stars[indices, 3]
         valid = np.ones(len(indices), dtype=bool)
 
-        return cls(pixel_coords, vmag, hr_id, valid, indices)
+        # Compute inertial unit vectors for these stars
+        ra_rad = np.deg2rad(catalog_stars[indices, 0])
+        dec_rad = np.deg2rad(catalog_stars[indices, 1])
+        inertial = np.stack([
+            np.cos(dec_rad) * np.cos(ra_rad),
+            np.cos(dec_rad) * np.sin(ra_rad),
+            np.sin(dec_rad)
+        ], axis=1)
+
+        return cls(pixel_coords, vmag, hr_id, valid, indices, inertial_vectors=inertial)
+
+    def reproject(self, A_BI: np.ndarray, sensor, ra_0: float = 0.0,
+                  dec_0: float = 0.0, roll_deg: float = 0.0) -> 'ProjectedStars':
+        """Reproject stars using a new rotation matrix.
+
+        Rotates the stored inertial vectors by A_BI to get body-frame vectors,
+        then reprojects onto the image plane.
+
+        @param A_BI: rotation matrix from ICRF to body frame (3x3)
+        @param sensor: SensorParams instance
+        @param ra_0, dec_0: optical axis center in degrees
+        @param roll_deg: rotation about optical axis in degrees
+        @return: new ProjectedStars with updated pixel_coords
+        """
+        if self.inertial_vectors is None or len(self.inertial_vectors) == 0:
+            return self
+
+        # Rotate inertial vectors to body frame
+        s_B = self.inertial_vectors @ A_BI.T  # (N, 3) @ (3, 3) = (N, 3)
+
+        # Extract body-frame RA/Dec
+        x, y, z = s_B[:, 0], s_B[:, 1], s_B[:, 2]
+        dec_rad = np.arcsin(np.clip(z, -1.0, 1.0))
+        ra_rad = np.arctan2(y, x) % (2 * np.pi)
+
+        ra_deg = np.rad2deg(ra_rad)
+        dec_deg = np.rad2deg(dec_rad)
+
+        # Build synthetic catalog [ra_deg, dec_deg, vmag, hr_id]
+        synthetic = np.stack([ra_deg, dec_deg, self.vmag, self.hr_id], axis=1)
+
+        # Re-project with updated RA/Dec but same optical axis
+        result = project_stars_gnomonic(
+            synthetic[:, :2], sensor.fov_deg, sensor.image_size, ra_0, dec_0, roll_deg
+        )
+
+        if result.shape[0] == 0:
+            return ProjectedStars(
+                pixel_coords=np.zeros((0, 2)),
+                vmag=self.vmag,
+                hr_id=self.hr_id,
+                valid=np.zeros(0, dtype=bool),
+                indices=self.indices,
+                inertial_vectors=self.inertial_vectors
+            )
+
+        indices = result[:, 0].astype(int)
+        u = result[:, 1]
+        v = result[:, 2]
+        pixel_coords = np.stack([u, v], axis=1)
+        valid = np.ones(len(indices), dtype=bool)
+
+        return ProjectedStars(
+            pixel_coords=pixel_coords,
+            vmag=self.vmag,
+            hr_id=self.hr_id,
+            valid=valid,
+            indices=self.indices,
+            inertial_vectors=self.inertial_vectors
+        )

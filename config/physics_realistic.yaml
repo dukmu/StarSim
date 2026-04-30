@@ -1,0 +1,42 @@
+# Physics model with full noise and motion blur (most realistic)
+imaging_model: "physics"
+
+sensor:
+  image_size: 2048
+  focal_length_mm: 16.0            # same as CNNStarDetectCentroid
+  fov_deg: 15.0
+
+physics:
+  aperture_radius_mm: 32.0          # f/0.5 = 16mm/32mm (matches CNN)
+  quantum_efficiency: 0.3
+  optical_efficiency: 0.8
+  v_bandwidth_um: 0.089
+  fwc_electrons: 8500
+  bit_depth: 8
+  dark_current_eps: 340.0
+  read_noise_electrons: 283.0
+  sigma_psf: 0.85
+  sub_frame_dt_s: 0.005
+
+noise_chain:
+  - type: gaussian
+    mean: 0.0
+    sigma: 0.02
+  - type: salt_pepper
+    density: 0.000001
+  - type: stray_light
+    max_intensity: 30.0
+    sigma_ratio: 0.25
+
+camera_pose:
+  ra_range: [0.0, 360.0]
+  dec_range: [-85.0, 85.0]
+  roll_range: [0.0, 360.0]
+  wx_rad_range: [-0.035, 0.035]
+  wy_rad_range: [-0.035, 0.035]
+  wz_rad_range: [-0.005, 0.005]
+  exposure_time_range: [0.1, 1.0]      # wider range for Monte Carlo-style variation
+
+catalog:
+  type: sao
+  path: assets/sao_sample_vmag6.2_th019.csv

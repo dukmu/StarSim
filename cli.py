@@ -2,9 +2,9 @@
 """StarSim CLI - Generate simulated star images with configurable noise pipeline.
 
 Example usage:
-    python -m StarSim.cli --output-dir ./output --num-images 100 --config StarSim/config/default.yaml
-    python -m StarSim.cli --output-dir ./output --num-images 50 --seed 42
-    python -m StarSim.cli --output-dir ./output --num-images 10 --no-noise
+    python cli.py --output-dir ./output --num-images 100 --config config/default.yaml
+    python cli.py --output-dir ./output --num-images 50 --seed 42
+    python cli.py --output-dir ./output --num-images 10 --no-noise
 """
 
 import argparse
@@ -15,86 +15,51 @@ import yaml
 from pathlib import Path
 from PIL import Image
 import numpy as np
-
+import tqdm
 # Add parent to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from StarSim.core import (
-    SensorParams, SAOCatalog, RandomCatalog, BaseStarImage, ImageWithMeta
+    SAOCatalog, RandomCatalog, create_renderer
 )
-from StarSim.noise import GaussianNoise, SaltPepperNoise, StrayLightNoise, MotionBlur
 from StarSim.pipeline import Pipeline
 
 
-def random_camera_pose(ra_range, dec_range, wx_range, wy_range,
-                       exposure_range, roll_range, rng):
-    """Sample random camera pose and motion parameters."""
-    ra = rng.uniform(*ra_range)
-    dec = rng.uniform(*dec_range)
-    wx = rng.uniform(*wx_range)
-    wy = rng.uniform(*wy_range)
-    exposure = rng.uniform(*exposure_range)
-    roll = rng.uniform(*roll_range)
-    return ra, dec, wx, wy, exposure, roll
+def random_camera_pose(pose_cfg, rng):
+    """Sample random camera pose with unified angular velocity in rad/s."""
+    ra = rng.uniform(*pose_cfg['ra_range'])
+    dec = rng.uniform(*pose_cfg['dec_range'])
+    roll = rng.uniform(*pose_cfg.get('roll_range', [0.0, 360.0]))
+    # Unified angular velocity parameters (rad/s) - same for simple and physics
+    wx_rad = rng.uniform(*pose_cfg.get('wx_rad_range', [-0.035, 0.035]))
+    wy_rad = rng.uniform(*pose_cfg.get('wy_rad_range', [-0.035, 0.035]))
+    wz_rad = rng.uniform(*pose_cfg.get('wz_rad_range', [-0.005, 0.005]))
+    exposure = rng.uniform(*pose_cfg['exposure_time_range'])
+    return ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure
 
 
-def build_pipeline(config, enable_motion_blur=True):
-    """Build noise pipeline from config dict.
-
-    MotionBlur is always placed first (before other noises) because it
-    re-renders the star image with line-segment PSF.
-    """
-    pipe = Pipeline()
-    chain = config.get('noise_chain', [])
-
-    # First pass: add MotionBlur first if present
-    for item in chain:
-        noise_type = item.get('type', '').lower()
-        if noise_type == 'motion_blur' and enable_motion_blur:
-            params = {k: v for k, v in item.items() if k != 'type'}
-            pipe.add(MotionBlur(**params))
-
-    # Second pass: add all other noises
-    for item in chain:
-        noise_type = item.get('type', '').lower()
-        params = {k: v for k, v in item.items() if k != 'type'}
-
-        if noise_type == 'motion_blur':
-            continue  # already added
-        elif noise_type == 'gaussian':
-            pipe.add(GaussianNoise(**params))
-        elif noise_type == 'salt_pepper':
-            pipe.add(SaltPepperNoise(**params))
-        elif noise_type == 'stray_light':
-            pipe.add(StrayLightNoise(**params))
-        else:
-            print(f"Warning: unknown noise type '{noise_type}', skipping")
-
-    return pipe
-
-
-def generate_images(config_path, output_dir, num_images, seed=None,
-                    enable_noise=True, enable_motion_blur=True, verbose=True):
+def generate_images(config_path, output_dir, num_images, seed=None, verbose=True):
     """Generate num_images star images and save to output_dir."""
 
     # Load config
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
 
-    sensor_cfg = config['sensor']
     catalog_cfg = config['catalog']
     pose_cfg = config['camera_pose']
-    psf_cfg = config.get('psf', {})
 
-    # Initialize sensor
-    sensor = SensorParams(
-        image_size=sensor_cfg['image_size'],
-        focal_length_mm=sensor_cfg['focal_length_mm'],
-        fov_deg=sensor_cfg['fov_deg'],
-    )
+    # Create renderer and sensor based on imaging_model
+    renderer, sensor = create_renderer(config)
+
+    if verbose:
+        imaging_model = config.get('imaging_model', 'simple')
+        print(f"Imaging model: {imaging_model}")
+        f_number = sensor.focal_length_mm / (sensor.pixel_size_mm * sensor.image_size)
+        print(f"Sensor: {sensor.image_size}x{sensor.image_size}, "
+              f"FOV={sensor.fov_deg}°, f={sensor.focal_length_mm}mm, "
+                f"f/{f_number:.1f}, pixel={sensor.pixel_size_mm:.4}mm")
 
     # Initialize catalog
-    # Resolve catalog path relative to StarSim package root
     starSim_dir = Path(__file__).parent
     catalog_path = starSim_dir / catalog_cfg['path']
     if catalog_cfg['type'] == 'sao':
@@ -105,21 +70,11 @@ def generate_images(config_path, output_dir, num_images, seed=None,
     stars = catalog.load()
     if verbose:
         print(f"Loaded {len(stars)} stars from catalog")
-        print(f"Sensor: {sensor.image_size}x{sensor.image_size}, "
-              f"FOV={sensor.fov_deg}°, f={sensor.focal_length_mm}mm")
 
-    # Initialize renderer
-    sigma = psf_cfg.get('sigma', 0.45)
-    from core.psf import GaussianPSF
-    renderer = BaseStarImage(psf=GaussianPSF(sigma=sigma))
-
-    # Build noise pipeline
-    if enable_noise:
-        pipeline = build_pipeline(config, enable_motion_blur)
-        if verbose:
-            print(f"Pipeline: {[c.get_config()['type'] for c in pipeline._components]}")
-    else:
-        pipeline = None
+    # Build noise pipeline from config (no motion_blur - now integrated into renderer)
+    pipeline = Pipeline.from_config(config)
+    if verbose:
+        print(f"Pipeline: {[c.get_config()['type'] for c in pipeline._components]}")
 
     # Output directories
     output_path = Path(output_dir)
@@ -129,29 +84,30 @@ def generate_images(config_path, output_dir, num_images, seed=None,
     jsons_dir.mkdir(parents=True, exist_ok=True)
 
     rng = np.random.default_rng(seed)
+    imaging_model = config.get('imaging_model', 'simple')
 
-    for i in range(num_images):
+    bar = tqdm.tqdm(range(num_images), desc='Generating images', unit='image')
+    for i in bar:
         # Sample camera pose
-        roll_range = pose_cfg.get('roll_range', [0.0, 360.0])
-        ra, dec, wx, wy, exposure, roll = random_camera_pose(
-            pose_cfg['ra_range'], pose_cfg['dec_range'],
-            pose_cfg['wx_range'], pose_cfg['wy_range'],
-            pose_cfg['exposure_time_range'], roll_range, rng
-        )
+        ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure = random_camera_pose(pose_cfg, rng)
 
-        # Render base image → ImageWithMeta
+        # Render base image → ImageWithMeta (motion blur integrated into rendering)
         img = renderer.generate_from_catalog(
             stars, sensor,
             ra_0=ra, dec_0=dec, roll_deg=roll,
-            catalog_path=str(catalog_path)
+            exposure_time_s=exposure,
+            catalog_path=str(catalog_path),
+            wx_rad_s=wx_rad, wy_rad_s=wy_rad, wz_rad_s=wz_rad
         )
 
-        # Apply noise pipeline
-        if pipeline is not None:
-            img.extra['wx_deg_s'] = wx
-            img.extra['wy_deg_s'] = wy
-            img.extra['exposure_time_s'] = exposure
-            img = pipeline.run(img)
+        # Apply noise pipeline (Gaussian, SaltPepper, StrayLight - no motion blur)
+        img = pipeline.run(img)
+
+        # Physics model: quantize electron counts to ADC uint8
+        if imaging_model == 'physics':
+            img.image = renderer.add_noise_and_quantize(
+                img.image, sensor, exposure
+            )
 
         # Clip and convert to uint8 for saving
         final_image = np.clip(img.image, 0, 255).astype(np.uint8)
@@ -162,13 +118,15 @@ def generate_images(config_path, output_dir, num_images, seed=None,
         # Save metadata JSON
         metadata = {
             'image_id': i,
+            'imaging_model': imaging_model,
             'camera_pose': {
                 'ra_deg': float(ra),
                 'dec_deg': float(dec),
                 'roll_deg': float(roll),
-                'wx_deg_s': float(wx),
-                'wy_deg_s': float(wy),
                 'exposure_time_s': float(exposure),
+                'wx_rad_s': float(wx_rad),
+                'wy_rad_s': float(wy_rad),
+                'wz_rad_s': float(wz_rad),
             },
             'sensor': sensor.to_dict(),
             'star_count': int(img.star_count),
@@ -176,20 +134,17 @@ def generate_images(config_path, output_dir, num_images, seed=None,
             'star_vmag': img.star_vmag.tolist() if img.star_vmag is not None else [],
             'catalog_path': img.catalog_path,
         }
+
         with open(jsons_dir / f'{i:05d}.json', 'w') as f:
             json.dump(metadata, f, indent=2)
+        
+        # show star count
+        bar.set_postfix({'star_count': img.star_count})
 
-        if verbose and (i + 1) % 10 == 0:
-            print(f"Generated {i + 1}/{num_images} images")
 
     # Save global config used
     with open(output_path / 'config_used.yaml', 'w') as f:
         yaml.dump(config, f)
-
-    if verbose:
-        print(f"Done! Generated {num_images} images in {output_dir}")
-        print(f"  Images: {images_dir}")
-        print(f"  JSON metadata: {jsons_dir}")
 
 
 def main():
@@ -200,7 +155,6 @@ def main():
 Examples:
   %(prog)s --output-dir ./output --num-images 100
   %(prog)s --output-dir ./output --num-images 50 --seed 42
-  %(prog)s --output-dir ./output --num-images 10 --no-noise
   %(prog)s --output-dir ./output --num-images 20 --config my_config.yaml
         """
     )
@@ -221,23 +175,13 @@ Examples:
         '--config', '-c',
         type=str,
         default=None,
-        help='Path to config YAML (default: StarSim/config/default.yaml)'
+        help='Path to config YAML (default: config/default.yaml)'
     )
     parser.add_argument(
         '--seed', '-s',
         type=int,
         default=None,
         help='Random seed for reproducibility'
-    )
-    parser.add_argument(
-        '--no-noise',
-        action='store_true',
-        help='Disable noise pipeline (generate clean star images only)'
-    )
-    parser.add_argument(
-        '--no-motion-blur',
-        action='store_true',
-        help='Disable motion blur despite config'
     )
     parser.add_argument(
         '--quiet', '-q',
@@ -251,7 +195,6 @@ Examples:
     if args.config:
         config_path = args.config
     else:
-        # Try relative to StarSim package
         starSim_dir = Path(__file__).parent
         config_path = starSim_dir / 'config' / 'default.yaml'
         if not config_path.exists():
@@ -266,8 +209,6 @@ Examples:
         output_dir=args.output_dir,
         num_images=args.num_images,
         seed=args.seed,
-        enable_noise=not args.no_noise,
-        enable_motion_blur=not args.no_motion_blur,
         verbose=not args.quiet
     )
 
