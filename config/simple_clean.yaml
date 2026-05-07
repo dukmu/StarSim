@@ -2,12 +2,12 @@
 imaging_model: "simple"
 
 sensor:
-  image_size: 2048
-  focal_length_mm: 50.0
+  image_size: 512
+  focal_length_mm: 16.0
   fov_deg: 15.0
 
 psf:
-  sigma: 1.25
+  sigma: 0.5
 
 noise_chain: []
 
@@ -18,7 +18,7 @@ camera_pose:
   wx_rad_range: [0.0, 0.0]
   wy_rad_range: [0.0, 0.0]
   wz_rad_range: [0.0, 0.0]
-  exposure_time_range: [0.1, 0.1]
+  exposure_time_range: [0.5, 0.5]
 
 catalog:
   type: sao

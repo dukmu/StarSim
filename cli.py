@@ -5,6 +5,7 @@ Example usage:
     python cli.py --output-dir ./output --num-images 100 --config config/default.yaml
     python cli.py --output-dir ./output --num-images 50 --seed 42
     python cli.py --output-dir ./output --num-images 10 --no-noise
+    python cli.py --output-dir ./output --num-images 100 --workers 8
 """
 
 import argparse
@@ -15,7 +16,8 @@ import yaml
 from pathlib import Path
 from PIL import Image
 import numpy as np
-import tqdm
+from tqdm import tqdm
+from concurrent.futures import ProcessPoolExecutor, as_completed
 # Add parent to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -38,18 +40,80 @@ def random_camera_pose(pose_cfg, rng):
     return ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure
 
 
-def generate_images(config_path, output_dir, num_images, seed=None, verbose=True):
-    """Generate num_images star images and save to output_dir."""
+def generate_one_image(args):
+    """Worker function to generate a single image (runs in separate process)."""
+    (i, config, stars, catalog_path, seed) = args
+    from StarSim.core import create_renderer
+    from StarSim.pipeline import Pipeline
 
+    rng = np.random.default_rng(seed)
+    pose_cfg = config['camera_pose']
+    catalog_cfg = config['catalog']
+
+    # Create renderer and sensor (each process creates its own)
+    renderer, sensor = create_renderer(config)
+    pipeline = Pipeline.from_config(config)
+    imaging_model = config.get('imaging_model', 'simple')
+
+    # Sample camera pose
+    ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure = random_camera_pose(pose_cfg, rng)
+
+    # Render
+    img = renderer.generate_from_catalog(
+        stars, sensor,
+        ra_0=ra, dec_0=dec, roll_deg=roll,
+        exposure_time_s=exposure,
+        catalog_path=str(catalog_path),
+        wx_rad_s=wx_rad, wy_rad_s=wy_rad, wz_rad_s=wz_rad
+    )
+
+    # Apply noise pipeline
+    img = pipeline.run(img)
+
+    # Physics model: quantize
+    if imaging_model == 'physics':
+        img.image = renderer.add_noise_and_quantize(img.image, sensor, exposure)
+
+    # Convert to uint8
+    final_image = np.clip(img.image, 0, 255).astype(np.uint8)
+
+    metadata = {
+        'image_id': i,
+        'imaging_model': imaging_model,
+        'camera_pose': {
+            'ra_deg': float(ra),
+            'dec_deg': float(dec),
+            'roll_deg': float(roll),
+            'exposure_time_s': float(exposure),
+            'wx_rad_s': float(wx_rad),
+            'wy_rad_s': float(wy_rad),
+            'wz_rad_s': float(wz_rad),
+        },
+        'sensor': sensor.to_dict(),
+        'star_count': int(img.star_count),
+        'star_vmag': img.star_vmag.tolist() if img.star_vmag is not None else [],
+        'catalog_path': img.catalog_path,
+        # For dataset.py compatibility
+        'stars': [{'x': float(c[0]), 'y': float(c[1])} for c in (img.star_coords if img.star_coords is not None else [])],
+    }
+
+    return i, final_image, metadata
+
+
+def generate_images(config_path, output_dir, num_images, seed=None, verbose=True, workers=1):
+    """Generate num_images star images and save to output_dir.
+
+    Args:
+        workers: number of parallel workers (default 1 = sequential)
+    """
     # Load config
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
 
     catalog_cfg = config['catalog']
-    pose_cfg = config['camera_pose']
 
-    # Create renderer and sensor based on imaging_model
-    renderer, sensor = create_renderer(config)
+    # Create sensor just for verbose printing
+    _, sensor = create_renderer(config)
 
     if verbose:
         imaging_model = config.get('imaging_model', 'simple')
@@ -71,7 +135,7 @@ def generate_images(config_path, output_dir, num_images, seed=None, verbose=True
     if verbose:
         print(f"Loaded {len(stars)} stars from catalog")
 
-    # Build noise pipeline from config (no motion_blur - now integrated into renderer)
+    # Build noise pipeline from config
     pipeline = Pipeline.from_config(config)
     if verbose:
         print(f"Pipeline: {[c.get_config()['type'] for c in pipeline._components]}")
@@ -86,61 +150,39 @@ def generate_images(config_path, output_dir, num_images, seed=None, verbose=True
     rng = np.random.default_rng(seed)
     imaging_model = config.get('imaging_model', 'simple')
 
-    bar = tqdm.tqdm(range(num_images), desc='Generating images', unit='image')
-    for i in bar:
-        # Sample camera pose
-        ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure = random_camera_pose(pose_cfg, rng)
-
-        # Render base image → ImageWithMeta (motion blur integrated into rendering)
-        img = renderer.generate_from_catalog(
-            stars, sensor,
-            ra_0=ra, dec_0=dec, roll_deg=roll,
-            exposure_time_s=exposure,
-            catalog_path=str(catalog_path),
-            wx_rad_s=wx_rad, wy_rad_s=wy_rad, wz_rad_s=wz_rad
-        )
-
-        # Apply noise pipeline (Gaussian, SaltPepper, StrayLight - no motion blur)
-        img = pipeline.run(img)
-
-        # Physics model: quantize electron counts to ADC uint8
-        if imaging_model == 'physics':
-            img.image = renderer.add_noise_and_quantize(
-                img.image, sensor, exposure
+    if workers <= 1:
+        # Sequential mode
+        bar = tqdm(range(num_images), desc='Generating images', unit='image')
+        for i in bar:
+            seed_i = rng.integers(0, 2**31)
+            i, final_image, metadata = generate_one_image(
+                (i, config, stars, str(catalog_path), seed_i)
             )
+            Image.fromarray(final_image).save(images_dir / f'{i:05d}.png')
+            with open(jsons_dir / f'{i:05d}.json', 'w') as f:
+                json.dump(metadata, f, indent=2)
+            bar.set_postfix({'star_count': metadata['star_count']})
+    else:
+        # Parallel mode
+        if verbose:
+            print(f"Using {workers} parallel workers")
 
-        # Clip and convert to uint8 for saving
-        final_image = np.clip(img.image, 0, 255).astype(np.uint8)
+        # Prepare work items
+        work_items = []
+        for i in range(num_images):
+            work_seed = rng.integers(0, 2**31)
+            work_items.append((i, config, stars, str(catalog_path), work_seed))
 
-        # Save image
-        Image.fromarray(final_image).save(images_dir / f'{i:05d}.png')
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {executor.submit(generate_one_image, item): item[0] for item in work_items}
+            bar = tqdm(as_completed(futures), total=num_images, desc='Generating images', unit='image')
 
-        # Save metadata JSON
-        metadata = {
-            'image_id': i,
-            'imaging_model': imaging_model,
-            'camera_pose': {
-                'ra_deg': float(ra),
-                'dec_deg': float(dec),
-                'roll_deg': float(roll),
-                'exposure_time_s': float(exposure),
-                'wx_rad_s': float(wx_rad),
-                'wy_rad_s': float(wy_rad),
-                'wz_rad_s': float(wz_rad),
-            },
-            'sensor': sensor.to_dict(),
-            'star_count': int(img.star_count),
-            'star_coords': img.star_coords.tolist() if img.star_coords is not None else [],
-            'star_vmag': img.star_vmag.tolist() if img.star_vmag is not None else [],
-            'catalog_path': img.catalog_path,
-        }
-
-        with open(jsons_dir / f'{i:05d}.json', 'w') as f:
-            json.dump(metadata, f, indent=2)
-        
-        # show star count
-        bar.set_postfix({'star_count': img.star_count})
-
+            for future in bar:
+                i, final_image, metadata = future.result()
+                Image.fromarray(final_image).save(images_dir / f'{i:05d}.png')
+                with open(jsons_dir / f'{i:05d}.json', 'w') as f:
+                    json.dump(metadata, f, indent=2)
+                bar.set_postfix({'star_count': metadata['star_count']})
 
     # Save global config used
     with open(output_path / 'config_used.yaml', 'w') as f:
@@ -155,7 +197,7 @@ def main():
 Examples:
   %(prog)s --output-dir ./output --num-images 100
   %(prog)s --output-dir ./output --num-images 50 --seed 42
-  %(prog)s --output-dir ./output --num-images 20 --config my_config.yaml
+  %(prog)s --output-dir ./output --num-images 100 --workers 8
         """
     )
 
@@ -188,6 +230,12 @@ Examples:
         action='store_true',
         help='Suppress progress output'
     )
+    parser.add_argument(
+        '--workers', '-w',
+        type=int,
+        default=1,
+        help='Number of parallel workers (default: 1, sequential)'
+    )
 
     args = parser.parse_args()
 
@@ -209,7 +257,8 @@ Examples:
         output_dir=args.output_dir,
         num_images=args.num_images,
         seed=args.seed,
-        verbose=not args.quiet
+        verbose=not args.quiet,
+        workers=args.workers
     )
 
 
