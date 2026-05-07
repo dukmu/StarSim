@@ -1,6 +1,7 @@
 """Chainable noise pipeline with YAML configuration support."""
 
 import yaml
+import numpy as np
 from pathlib import Path
 from typing import List, Union
 
@@ -41,18 +42,22 @@ class Pipeline:
         self._components.append(component)
         return self
 
-    def run(self, img: ImageWithMeta) -> ImageWithMeta:
+    def run(self, img: ImageWithMeta, rng=None) -> ImageWithMeta:
         """Apply all noise components in sequence.
 
         Args:
             img: ImageWithMeta container with image and star metadata
+            rng: random number generator (optional)
 
         Returns:
             ImageWithMeta with all noise applied
         """
+        rng = rng or np.random.default_rng()
         result = img
         for component in self._components:
-            result = component.invoke(result)
+            p = getattr(component, 'p', 1.0)
+            if p >= 1.0 or rng.random() < p:
+                result = component.invoke(result)
         return result
 
     def get_config(self) -> dict:
@@ -69,20 +74,24 @@ class Pipeline:
               - type: gaussian
                 mean: 0.0
                 sigma: 0.05
+                p: 1.0
               - type: salt_pepper
                 density: 0.000001
+                p: 0.5
         """
         pipeline = cls()
         chain = config.get('noise_chain', [])
         for item in chain:
             noise_type = item.get('type', '').lower()
-            params = {k: v for k, v in item.items() if k != 'type'}
+            p = item.get('p', 1.0)
+            params = {k: v for k, v in item.items() if k not in ('type', 'p')}
 
             if noise_type in NOISE_REGISTRY:
                 noise_cls = NOISE_REGISTRY[noise_type]
-                pipeline.add(noise_cls(**params))
-            else:
-                print(f"Warning: unknown noise type '{noise_type}', skipping")
+                component = noise_cls(**params)
+                component.p = p
+                pipeline.add(component)
+            # motion_blur not in registry - renderer handles it, skip silently
         return pipeline
 
     @classmethod

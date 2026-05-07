@@ -10,22 +10,27 @@ psf:
   sigma: 0.5
 
 noise_chain:
+  - type: motion_blur
+    wx_rad_range: [-0.035, 0.035]
+    wy_rad_range: [-0.035, 0.035]
+    wz_rad_range: [-0.005, 0.005]
+    p: 1.0
   - type: gaussian
     mean: 0.0
     sigma: 0.02
+    p: 1.0
   - type: salt_pepper
     density: 0.00001
+    p: 1.0
   - type: stray_light
     max_intensity: 30.0
     sigma_ratio: 0.25
+    p: 1.0
 
 camera_pose:
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
-  wx_rad_range: [-0.035, 0.035]
-  wy_rad_range: [-0.035, 0.035]
-  wz_rad_range: [-0.005, 0.005]
   exposure_time_range: [0.5, 1.0]
 
 catalog:

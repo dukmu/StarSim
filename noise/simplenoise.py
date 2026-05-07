@@ -11,9 +11,10 @@ class GaussianNoise(BaseNoise):
     Pure numpy implementation - no scikit-image required.
     """
 
-    def __init__(self, mean: float = 0.0, sigma: float = 0.1):
+    def __init__(self, mean: float = 0.0, sigma: float = 0.1, p: float = 1.0):
         self.mean = mean
         self.sigma = sigma
+        self.p = p
 
     def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
         image_f = img.image.astype(np.float32)
@@ -36,8 +37,9 @@ class SaltPepperNoise(BaseNoise):
     Pure numpy implementation - no scikit-image required.
     """
 
-    def __init__(self, density: float = 0.01):
+    def __init__(self, density: float = 0.01, p: float = 1.0):
         self.density = density
+        self.p = p
 
     def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
         noisy = img.image.astype(np.uint8).copy()
@@ -60,9 +62,10 @@ class StrayLightNoise(BaseNoise):
     light scatter from a bright source just outside the field of view.
     """
 
-    def __init__(self, max_intensity: float = 88.0, sigma_ratio: float = 0.3):
+    def __init__(self, max_intensity: float = 88.0, sigma_ratio: float = 0.3, p: float = 1.0):
         self.max_intensity = max_intensity
         self.sigma_ratio = sigma_ratio
+        self.p = p
 
     def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
         h, w = img.image.shape[:2]

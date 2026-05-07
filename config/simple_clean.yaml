@@ -15,9 +15,6 @@ camera_pose:
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
-  wx_rad_range: [0.0, 0.0]
-  wy_rad_range: [0.0, 0.0]
-  wz_rad_range: [0.0, 0.0]
   exposure_time_range: [0.5, 0.5]
 
 catalog:

@@ -18,6 +18,7 @@ physics:
   read_noise_electrons: 283.0
   sigma_psf: 0.85
   sub_frame_dt_s: 0.005
+  exposure_time_range: [0.5, 1.0]     # longer exposure to match CNN brightness
 
 noise_chain: []
 
@@ -25,10 +26,6 @@ camera_pose:
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
-  wx_rad_range: [0.0, 0.0]
-  wy_rad_range: [0.0, 0.0]
-  wz_rad_range: [0.0, 0.0]
-  exposure_time_range: [0.5, 1.0]     # longer exposure to match CNN brightness
 
 catalog:
   type: sao

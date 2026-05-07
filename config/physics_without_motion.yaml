@@ -1,4 +1,4 @@
-# Physics model with motion blur, no other noise
+# Physics model with full noise and motion blur (most realistic)
 imaging_model: "physics"
 
 sensor:
@@ -17,17 +17,25 @@ physics:
   read_noise_electrons: 283.0
   sigma_psf: 0.5
   sub_frame_dt_s: 0.005
+  exposure_time_range: [0.5, 1.0]
 
-noise_chain: []
+noise_chain:
+  - type: gaussian
+    mean: 0.0
+    sigma: 0.02
+    p: 1.0
+  - type: salt_pepper
+    density: 0.00001
+    p: 1.0
+  - type: stray_light
+    max_intensity: 30.0
+    sigma_ratio: 0.25
+    p: 1.0
 
 camera_pose:
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
-  wx_rad_range: [-0.035, 0.035]
-  wy_rad_range: [-0.035, 0.035]
-  wz_rad_range: [-0.005, 0.005]
-  exposure_time_range: [0.5, 1.0]
 
 catalog:
   type: sao

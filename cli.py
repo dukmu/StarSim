@@ -28,16 +28,11 @@ from StarSim.pipeline import Pipeline
 
 
 def random_camera_pose(pose_cfg, rng):
-    """Sample random camera pose with unified angular velocity in rad/s."""
+    """Sample random camera pose (ra, dec, roll only)."""
     ra = rng.uniform(*pose_cfg['ra_range'])
     dec = rng.uniform(*pose_cfg['dec_range'])
     roll = rng.uniform(*pose_cfg.get('roll_range', [0.0, 360.0]))
-    # Unified angular velocity parameters (rad/s) - same for simple and physics
-    wx_rad = rng.uniform(*pose_cfg.get('wx_rad_range', [-0.035, 0.035]))
-    wy_rad = rng.uniform(*pose_cfg.get('wy_rad_range', [-0.035, 0.035]))
-    wz_rad = rng.uniform(*pose_cfg.get('wz_rad_range', [-0.005, 0.005]))
-    exposure = rng.uniform(*pose_cfg['exposure_time_range'])
-    return ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure
+    return ra, dec, roll
 
 
 def generate_one_image(args):
@@ -55,8 +50,24 @@ def generate_one_image(args):
     pipeline = Pipeline.from_config(config)
     imaging_model = config.get('imaging_model', 'simple')
 
-    # Sample camera pose
-    ra, dec, roll, wx_rad, wy_rad, wz_rad, exposure = random_camera_pose(pose_cfg, rng)
+    # Sample camera pose (ra, dec, roll only)
+    ra, dec, roll = random_camera_pose(pose_cfg, rng)
+
+    # Sample exposure from physics config
+    physics_cfg = config.get('physics', {})
+    exposure = rng.uniform(*physics_cfg.get('exposure_time_range', [0.5, 1.0]))
+
+    # Sample angular velocity from noise_chain motion_blur config
+    noise_chain = config.get('noise_chain', [])
+    motion_blur_cfg = next((item for item in noise_chain if item.get('type') == 'motion_blur'), None)
+    if motion_blur_cfg:
+        wx_rad = rng.uniform(*motion_blur_cfg.get('wx_rad_range', [-0.035, 0.035]))
+        wy_rad = rng.uniform(*motion_blur_cfg.get('wy_rad_range', [-0.035, 0.035]))
+        wz_rad = rng.uniform(*motion_blur_cfg.get('wz_rad_range', [-0.005, 0.005]))
+    else:
+        wx_rad = 0.0
+        wy_rad = 0.0
+        wz_rad = 0.0
 
     # Render
     img = renderer.generate_from_catalog(
