@@ -3,22 +3,22 @@
 imaging_model: "physics"
 
 sensor:
-  image_size: 2048
+  image_size: 512
   focal_length_mm: 16.0            # same as CNNStarDetectCentroid
   fov_deg: 15.0
 
 physics:
-  aperture_radius_mm: 32.0          # f/0.5 = 16mm/32mm (matches CNN)
-  quantum_efficiency: 0.3
-  optical_efficiency: 0.8
+  aperture_radius_mm: 16.0          # Large aperture for bright images
+  quantum_efficiency: 0.7          # Modern sensor QE
+  optical_efficiency: 0.85          # Good optics transmission
   v_bandwidth_um: 0.089
   fwc_electrons: 8500
   bit_depth: 8
   dark_current_eps: 340.0
   read_noise_electrons: 283.0
-  sigma_psf: 0.85
+  sigma_psf: 0.5
   sub_frame_dt_s: 0.005
-  exposure_time_range: [0.5, 1.0]     # longer exposure to match CNN brightness
+  exposure_time_range: [0.5, 1.0]
 
 noise_chain: []
 

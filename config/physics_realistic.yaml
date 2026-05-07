@@ -7,7 +7,7 @@ sensor:
   fov_deg: 15.0
 
 physics:
-  aperture_radius_mm: 50.0          # Large aperture for bright images
+  aperture_radius_mm: 16.0          # Large aperture for bright images
   quantum_efficiency: 0.7          # Modern sensor QE
   optical_efficiency: 0.85          # Good optics transmission
   v_bandwidth_um: 0.089

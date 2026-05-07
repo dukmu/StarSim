@@ -44,4 +44,6 @@ pip-delete-this-directory.txt
 *.db
 
 assets/
+output_*/
+output-*/
 output/

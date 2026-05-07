@@ -3,6 +3,8 @@
 Selects between simple (vmag→gray) and physics-based rendering based on config.
 """
 
+import numpy as np
+
 from .sensor import SensorParams
 from .physics_sensor import PhysicsSensorParams
 from .star_image import BaseStarImage
@@ -52,10 +54,11 @@ def create_physics_sensor(config: dict) -> PhysicsSensorParams:
     return physics
 
 
-def create_renderer(config: dict):
+def create_renderer(config: dict, rng: np.random.Generator = None):
     """Create appropriate renderer based on imaging_model config.
 
     @param config: full YAML config dict
+    @param rng: optional random number generator for reproducibility
     @return: tuple (renderer, sensor)
         - renderer: BaseStarImage or PhysicsStarImage
         - sensor: SensorParams or PhysicsSensorParams
@@ -64,9 +67,9 @@ def create_renderer(config: dict):
 
     if imaging_model == 'physics':
         sensor = create_physics_sensor(config)
-        psf_cfg = config.get('psf', {})
-        sigma = psf_cfg.get('sigma', 0.85)  # physics uses different sigma
-        renderer = PhysicsStarImage(physics_sensor=sensor, sigma=sigma)
+        physics_cfg = config.get('physics', {})
+        sigma = physics_cfg.get('sigma_psf', 0.85)  # physics uses physics.sigma_psf
+        renderer = PhysicsStarImage(physics_sensor=sensor, sigma=sigma, rng=rng)
     else:
         sensor = create_sensor(config)
         psf_cfg = config.get('psf', {})

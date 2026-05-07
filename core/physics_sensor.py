@@ -65,29 +65,39 @@ class PhysicsSensorParams(SensorParams):
         """Convert photon counts to electron counts using quantum efficiency."""
         return photons * self.quantum_efficiency
 
-    def adc_counts(self, electrons: np.ndarray) -> np.ndarray:
+    def adc_counts(self, electrons: np.ndarray, rng: np.random.Generator = None) -> np.ndarray:
         """Convert electron counts to ADC digital counts.
 
-        Saturation at FWC, quantization to bit depth.
+        Saturation at FWC, dithered quantization to bit depth.
+        Uses uniform dithering to reduce quantization artifacts.
         """
+        if rng is None:
+            rng = np.random.default_rng()
         n_levels = 2 ** self.bit_depth - 1  # e.g., 255 for 8-bit
+        step_size = self.fwc_electrons / n_levels  # electrons per count
+
+        # Add dithering noise before quantization (reduces quantization artifacts)
+        dither = rng.uniform(-0.5 * step_size, 0.5 * step_size, electrons.shape)
+        dithered = electrons + dither
 
         # Clip to full well capacity
-        clipped = np.clip(electrons, 0, self.fwc_electrons)
+        clipped = np.clip(dithered, 0, self.fwc_electrons)
 
         # Quantize
         counts = np.floor(clipped * n_levels / self.fwc_electrons)
 
         return counts.astype(np.uint8)
 
-    def dark_noise_electrons(self, exposure_time_s: float) -> np.ndarray:
+    def dark_noise_electrons(self, exposure_time_s: float, rng: np.random.Generator = None) -> np.ndarray:
         """Generate dark noise per pixel for given exposure.
 
         Dark current: dark_current_eps * exposure_time (electrons)
         Read noise: read_noise_electrons * uniform(0,1)
         """
+        if rng is None:
+            rng = np.random.default_rng()
         dark = self.dark_current_eps * exposure_time_s
-        read = self.read_noise_electrons * np.random.random()
+        read = self.read_noise_electrons * rng.random()
         return dark + read
 
     def to_dict(self) -> dict:

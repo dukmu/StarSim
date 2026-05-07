@@ -1,0 +1,3 @@
+docs/
+
+`conda activate nn`

@@ -46,7 +46,7 @@ def generate_one_image(args):
     catalog_cfg = config['catalog']
 
     # Create renderer and sensor (each process creates its own)
-    renderer, sensor = create_renderer(config)
+    renderer, sensor = create_renderer(config, rng=rng)
     pipeline = Pipeline.from_config(config)
     imaging_model = config.get('imaging_model', 'simple')
 
@@ -61,9 +61,15 @@ def generate_one_image(args):
     noise_chain = config.get('noise_chain', [])
     motion_blur_cfg = next((item for item in noise_chain if item.get('type') == 'motion_blur'), None)
     if motion_blur_cfg:
-        wx_rad = rng.uniform(*motion_blur_cfg.get('wx_rad_range', [-0.035, 0.035]))
-        wy_rad = rng.uniform(*motion_blur_cfg.get('wy_rad_range', [-0.035, 0.035]))
-        wz_rad = rng.uniform(*motion_blur_cfg.get('wz_rad_range', [-0.005, 0.005]))
+        p = motion_blur_cfg.get('p', 1.0)
+        if p >= 1.0 or rng.random() < p:
+            wx_rad = rng.uniform(*motion_blur_cfg.get('wx_rad_range', [-0.035, 0.035]))
+            wy_rad = rng.uniform(*motion_blur_cfg.get('wy_rad_range', [-0.035, 0.035]))
+            wz_rad = rng.uniform(*motion_blur_cfg.get('wz_rad_range', [-0.005, 0.005]))
+        else:
+            wx_rad = 0.0
+            wy_rad = 0.0
+            wz_rad = 0.0
     else:
         wx_rad = 0.0
         wy_rad = 0.0
@@ -78,15 +84,18 @@ def generate_one_image(args):
         wx_rad_s=wx_rad, wy_rad_s=wy_rad, wz_rad_s=wz_rad
     )
 
-    # Apply noise pipeline
-    img = pipeline.run(img)
-
-    # Physics model: quantize
+    # Physics model: quantize first, then apply noise pipeline
     if imaging_model == 'physics':
-        img.image = renderer.add_noise_and_quantize(img.image, sensor, exposure)
-
-    # Convert to uint8
-    final_image = np.clip(img.image, 0, 255).astype(np.uint8)
+        # Quantize electron counts to ADC counts (with dark/read/ADC noise)
+        quantized = renderer.add_noise_and_quantize(img.image, sensor, exposure, rng=rng)
+        # Apply gaussian/salt_pepper/stray_light to quantized image
+        img_for_noise = img.with_image(quantized.astype(np.float32))
+        img = pipeline.run(img_for_noise, rng=rng)
+        final_image = np.clip(img.image, 0, 255).astype(np.uint8)
+    else:
+        # Simple model: apply noise pipeline directly to rendered image
+        img = pipeline.run(img, rng=rng)
+        final_image = np.clip(img.image, 0, 255).astype(np.uint8)
 
     metadata = {
         'image_id': i,

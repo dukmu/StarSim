@@ -1,6 +1,7 @@
 """Base noise component interface."""
 
 from abc import ABC, abstractmethod
+import numpy as np
 
 from ..core.image_with_meta import ImageWithMeta
 
@@ -13,11 +14,12 @@ class BaseNoise(ABC):
     """
 
     @abstractmethod
-    def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
+    def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
         """Apply noise to image.
 
         Args:
             img: ImageWithMeta container with image and star metadata
+            rng: random number generator (optional, for reproducibility)
 
         Returns:
             ImageWithMeta with noise applied

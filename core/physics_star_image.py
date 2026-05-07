@@ -19,7 +19,7 @@ from .physics_psf import PhysicsGaussianPSF
 from .physics_sensor import PhysicsSensorParams
 from .star_catalog import ProjectedStars
 from .image_with_meta import ImageWithMeta
-from .attitude import q_to_a, rk4_kin
+from .attitude import q_to_a
 
 
 class PhysicsStarImage:
@@ -40,10 +40,10 @@ class PhysicsStarImage:
     propagated via RK4. This matches CNNStarDetectCentroid's approach.
     """
 
-    def __init__(self, physics_sensor: PhysicsSensorParams = None, sigma: float = 0.85):
+    def __init__(self, physics_sensor: PhysicsSensorParams = None, sigma: float = 0.85, rng: np.random.Generator = None):
         self.physics_sensor = physics_sensor or PhysicsSensorParams()
         self.psf = PhysicsGaussianPSF(sigma=sigma)
-        self.rng = np.random.default_rng()
+        self.rng = rng or np.random.default_rng()
 
     def generate(self, projected_stars: ProjectedStars,
                  physics_sensor: PhysicsSensorParams,
@@ -99,6 +99,23 @@ class PhysicsStarImage:
         self._render_stars_to_image(image, projected_stars, physics_sensor, exposure_time_s)
         return image
 
+    def _quaternion_at_time(self, w: np.ndarray, t: float) -> np.ndarray:
+        """Analytical quaternion after time t with constant angular velocity.
+
+        q(t) = [sin(||w||*t/2) * w/||w||, cos(||w||*t/2)]
+
+        @param w: angular velocity [wx, wy, wz] rad/s
+        @param t: time in seconds
+        @return: quaternion [q1, q2, q3, q4] with q4 as scalar
+        """
+        w_norm = np.linalg.norm(w)
+        if w_norm < 1e-8:
+            return np.array([0.0, 0.0, 0.0, 1.0])  # identity quaternion
+
+        angle = w_norm * t
+        axis = w / w_norm
+        return np.concatenate([axis * np.sin(angle / 2), [np.cos(angle / 2)]])
+
     def _render_with_motion_blur(self, projected_stars: ProjectedStars,
                                    physics_sensor: PhysicsSensorParams,
                                    ra_0: float, dec_0: float, roll_deg: float,
@@ -107,10 +124,11 @@ class PhysicsStarImage:
         """Render star image with physics motion blur.
 
         Breaks exposure into sub-frames. Each sub-frame:
-        1. Compute rotation matrix from current quaternion
-        2. Reproject stars using the rotation matrix
-        3. Render sub-frame using photon flux model
-        4. Accumulate and propagate quaternion via RK4
+        1. Compute quaternion analytically at sub-frame time
+        2. Compute rotation matrix from quaternion
+        3. Reproject stars using the rotation matrix
+        4. Render sub-frame using photon flux model
+        5. Accumulate (quaternion is NOT propagated numerically)
 
         @return: motion-blurred electron-count image (averaged over sub-frames)
         """
@@ -118,13 +136,14 @@ class PhysicsStarImage:
         n_subframes = max(2, int(exposure_time_s / physics_sensor.sub_frame_dt_s))
         dt = exposure_time_s / n_subframes
 
-        # Initial quaternion (identity = no rotation from reference)
-        q = np.array([0.0, 0.0, 0.0, 1.0])
-
         accumulated = np.zeros((physics_sensor.image_size, physics_sensor.image_size),
                               dtype=np.float64)
 
-        for _ in range(n_subframes):
+        for i in range(n_subframes):
+            # Analytical quaternion at sub-frame time (no RK4 propagation)
+            t = (i + 0.5) * dt  # mid-point of sub-frame
+            q = self._quaternion_at_time(w, t)
+
             # Compute rotation matrix for current quaternion
             A_BI = q_to_a(q)
 
@@ -138,9 +157,6 @@ class PhysicsStarImage:
                                 dtype=np.float64)
             self._render_stars_to_image(sub_image, current_stars, physics_sensor, dt)
             accumulated += sub_image
-
-            # Propagate quaternion via RK4
-            q = rk4_kin(dt, w, q, 'quat')
 
         return accumulated
 
@@ -217,23 +233,25 @@ class PhysicsStarImage:
 
     def add_noise_and_quantize(self, image: np.ndarray,
                                physics_sensor: PhysicsSensorParams,
-                               exposure_time_s: float = 0.1) -> np.ndarray:
+                               exposure_time_s: float = 0.1,
+                               rng: np.random.Generator = None) -> np.ndarray:
         """Add dark current, read noise, and ADC quantization.
 
         @param image: electron-count image (float)
         @param physics_sensor: PhysicsSensorParams
         @param exposure_time_s: exposure time in seconds
+        @param rng: random number generator (optional)
         @return: quantized ADC counts (uint8)
         """
         h, w = image.shape
         noise = np.array([
-            physics_sensor.dark_noise_electrons(exposure_time_s)
+            physics_sensor.dark_noise_electrons(exposure_time_s, rng=rng)
             for _ in range(h * w)
         ]).reshape(h, w)
 
         noisy_electrons = image + noise
 
-        return physics_sensor.adc_counts(noisy_electrons)
+        return physics_sensor.adc_counts(noisy_electrons, rng=rng)
 
     def to_dict(self) -> dict:
         return {

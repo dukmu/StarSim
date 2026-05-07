@@ -4,7 +4,7 @@
 imaging_model: "simple"
 
 sensor:
-  image_size: 2048
+  image_size: 512
   focal_length_mm: 50.0
   fov_deg: 15.0
 

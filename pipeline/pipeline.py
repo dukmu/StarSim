@@ -57,7 +57,7 @@ class Pipeline:
         for component in self._components:
             p = getattr(component, 'p', 1.0)
             if p >= 1.0 or rng.random() < p:
-                result = component.invoke(result)
+                result = component.invoke(result, rng=rng)
         return result
 
     def get_config(self) -> dict:

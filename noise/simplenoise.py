@@ -16,12 +16,15 @@ class GaussianNoise(BaseNoise):
         self.sigma = sigma
         self.p = p
 
-    def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
+    def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
+        rng = rng or np.random.default_rng()
         image_f = img.image.astype(np.float32)
+
+        # Simple model: normalized [0,1] -> scale to 255
         if image_f.max() <= 1.0:
             image_f = image_f * 255.0
 
-        noise = np.random.normal(self.mean, self.sigma * 255, image_f.shape)
+        noise = rng.normal(self.mean * 255.0, self.sigma * 255.0, image_f.shape)
         noisy = image_f + noise
         noisy = np.clip(noisy, 0, 255).astype(np.uint8)
 
@@ -41,15 +44,19 @@ class SaltPepperNoise(BaseNoise):
         self.density = density
         self.p = p
 
-    def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
-        noisy = img.image.astype(np.uint8).copy()
-        h, w = noisy.shape
+    def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
+        rng = rng or np.random.default_rng()
+        image_f = img.image.astype(np.float32)
 
-        # Each pixel independently becomes salt (255) with probability = density
-        mask = np.random.random((h, w)) < self.density
-        noisy[mask] = 255
+        if image_f.max() <= 1.0:
+            image_f = image_f * 255.0
 
-        return img.with_image(noisy)
+        h, w = image_f.shape
+        mask = rng.random((h, w)) < self.density
+        noisy = image_f.copy()
+        noisy[mask] = 255.0
+
+        return img.with_image(noisy.astype(np.uint8))
 
     def get_config(self) -> dict:
         return {'type': 'SaltPepperNoise', 'density': self.density}
@@ -67,16 +74,26 @@ class StrayLightNoise(BaseNoise):
         self.sigma_ratio = sigma_ratio
         self.p = p
 
-    def invoke(self, img: ImageWithMeta) -> ImageWithMeta:
-        h, w = img.image.shape[:2]
+    def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
+        rng = rng or np.random.default_rng()
+        image_f = img.image.astype(np.float32)
 
-        edge_options = [
-            (0, np.random.randint(0, w)),
-            (h - 1, np.random.randint(0, w)),
-            (np.random.randint(0, h), 0),
-            (np.random.randint(0, h), w - 1),
-        ]
-        cy, cx = edge_options[np.random.randint(0, 4)]
+        if image_f.max() <= 1.0:
+            image_f = image_f * 255.0
+
+        h, w = image_f.shape[:2]
+
+        # Select edge (0=top, 1=bottom, 2=left, 3=right)
+        edge_idx = rng.integers(0, 4)
+        if edge_idx == 0:
+            cy, cx = 0, rng.integers(0, w)
+        elif edge_idx == 1:
+            cy, cx = h - 1, rng.integers(0, w)
+        elif edge_idx == 2:
+            cy, cx = rng.integers(0, h), 0
+        else:
+            cy, cx = rng.integers(0, h), w - 1
+
         sigma = min(h, w) * self.sigma_ratio
 
         y_coords, x_coords = np.mgrid[0:h, 0:w]
@@ -84,7 +101,9 @@ class StrayLightNoise(BaseNoise):
             -((x_coords - cx) ** 2 + (y_coords - cy) ** 2) / (2 * sigma ** 2)
         )
 
-        noisy = np.clip(img.image.astype(np.float32) + stray_light, 0, 255).astype(np.uint8)
+        noisy = image_f + stray_light
+        noisy = np.clip(noisy, 0, 255).astype(np.uint8)
+
         return img.with_image(noisy)
 
     def get_config(self) -> dict:
