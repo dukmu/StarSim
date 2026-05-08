@@ -286,9 +286,9 @@ class ProjectedStars:
 
         return ProjectedStars(
             pixel_coords=pixel_coords,
-            vmag=self.vmag,
-            hr_id=self.hr_id,
+            vmag=self.vmag[indices],
+            hr_id=self.hr_id[indices],
             valid=valid,
-            indices=self.indices,
-            inertial_vectors=self.inertial_vectors
+            indices=self.indices[indices],
+            inertial_vectors=self.inertial_vectors[indices]
         )
