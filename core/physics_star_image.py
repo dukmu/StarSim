@@ -95,7 +95,7 @@ class PhysicsStarImage:
                        exposure_time_s: float) -> np.ndarray:
         """Render static star image without motion blur."""
         image = np.zeros((physics_sensor.image_size, physics_sensor.image_size),
-                         dtype=np.float64)
+                         dtype=np.float32)
         self._render_stars_to_image(image, projected_stars, physics_sensor, exposure_time_s)
         return image
 
@@ -137,7 +137,7 @@ class PhysicsStarImage:
         dt = exposure_time_s / n_subframes
 
         accumulated = np.zeros((physics_sensor.image_size, physics_sensor.image_size),
-                              dtype=np.float64)
+                              dtype=np.float32)
 
         for i in range(n_subframes):
             # Analytical quaternion at sub-frame time (no RK4 propagation)
@@ -152,11 +152,9 @@ class PhysicsStarImage:
                 A_BI, physics_sensor, ra_0, dec_0, roll_deg
             )
 
-            # Render sub-frame
-            sub_image = np.zeros((physics_sensor.image_size, physics_sensor.image_size),
-                                dtype=np.float64)
-            self._render_stars_to_image(sub_image, current_stars, physics_sensor, dt)
-            accumulated += sub_image
+            # Render each sub-frame directly into the accumulator. Poisson draws
+            # over sub-exposures add to the same distribution as separate images.
+            self._render_stars_to_image(accumulated, current_stars, physics_sensor, dt)
 
         return accumulated
 
@@ -243,15 +241,21 @@ class PhysicsStarImage:
         @param rng: random number generator (optional)
         @return: quantized ADC counts (uint8)
         """
+        rng = rng or np.random.default_rng()
         h, w = image.shape
-        noise = np.array([
-            physics_sensor.dark_noise_electrons(exposure_time_s, rng=rng)
-            for _ in range(h * w)
-        ]).reshape(h, w)
+        dtype = np.uint8 if physics_sensor.bit_depth <= 8 else np.uint16
+        out = np.empty((h, w), dtype=dtype)
+        dark = physics_sensor.dark_current_eps * exposure_time_s
+        chunk_rows = 512
 
-        noisy_electrons = image + noise
+        for y0 in range(0, h, chunk_rows):
+            y1 = min(h, y0 + chunk_rows)
+            chunk = image[y0:y1].astype(np.float32, copy=False)
+            read = physics_sensor.read_noise_electrons * rng.random(chunk.shape, dtype=np.float32)
+            noisy_electrons = chunk + dark + read
+            out[y0:y1] = physics_sensor.adc_counts(noisy_electrons, rng=rng)
 
-        return physics_sensor.adc_counts(noisy_electrons, rng=rng)
+        return out
 
     def to_dict(self) -> dict:
         return {

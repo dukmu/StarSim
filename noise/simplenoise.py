@@ -5,6 +5,26 @@ from .base import BaseNoise
 from ..core.image_with_meta import ImageWithMeta
 
 
+def _as_count_image(img: ImageWithMeta) -> tuple[np.ndarray, float, np.dtype]:
+    """Convert to float32 count scale without changing the intended range."""
+    image = img.image
+    bit_depth = getattr(img.sensor, 'bit_depth', 8)
+    max_value = float(2 ** bit_depth - 1)
+
+    if np.issubdtype(image.dtype, np.integer):
+        dtype = image.dtype
+    else:
+        dtype = np.dtype(np.float32)
+    return image.astype(np.float32, copy=False), max_value, dtype
+
+
+def _clip_to_dtype(image: np.ndarray, max_value: float, dtype: np.dtype) -> np.ndarray:
+    clipped = np.clip(image, 0, max_value)
+    if np.issubdtype(dtype, np.floating):
+        return clipped.astype(np.float32, copy=False)
+    return clipped.astype(dtype)
+
+
 class GaussianNoise(BaseNoise):
     """Additive Gaussian noise with fixed mean and sigma.
 
@@ -18,17 +38,12 @@ class GaussianNoise(BaseNoise):
 
     def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
         rng = rng or np.random.default_rng()
-        image_f = img.image.astype(np.float32)
+        image_f, max_value, dtype = _as_count_image(img)
 
-        # Simple model: normalized [0,1] -> scale to 255
-        if image_f.max() <= 1.0:
-            image_f = image_f * 255.0
-
-        noise = rng.normal(self.mean * 255.0, self.sigma * 255.0, image_f.shape)
+        noise = rng.normal(self.mean * max_value, self.sigma * max_value, image_f.shape)
         noisy = image_f + noise
-        noisy = np.clip(noisy, 0, 255).astype(np.uint8)
 
-        return img.with_image(noisy)
+        return img.with_image(_clip_to_dtype(noisy, max_value, dtype))
 
     def get_config(self) -> dict:
         return {'type': 'GaussianNoise', 'mean': self.mean, 'sigma': self.sigma}
@@ -46,17 +61,16 @@ class SaltPepperNoise(BaseNoise):
 
     def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
         rng = rng or np.random.default_rng()
-        image_f = img.image.astype(np.float32)
-
-        if image_f.max() <= 1.0:
-            image_f = image_f * 255.0
+        image_f, max_value, dtype = _as_count_image(img)
 
         h, w = image_f.shape
-        mask = rng.random((h, w)) < self.density
         noisy = image_f.copy()
-        noisy[mask] = 255.0
+        n_impulses = rng.poisson(h * w * self.density)
+        if n_impulses > 0:
+            indices = rng.integers(0, h * w, size=n_impulses)
+            noisy.reshape(-1)[indices] = max_value
 
-        return img.with_image(noisy.astype(np.uint8))
+        return img.with_image(_clip_to_dtype(noisy, max_value, dtype))
 
     def get_config(self) -> dict:
         return {'type': 'SaltPepperNoise', 'density': self.density}
@@ -76,10 +90,7 @@ class StrayLightNoise(BaseNoise):
 
     def invoke(self, img: ImageWithMeta, rng: np.random.Generator = None) -> ImageWithMeta:
         rng = rng or np.random.default_rng()
-        image_f = img.image.astype(np.float32)
-
-        if image_f.max() <= 1.0:
-            image_f = image_f * 255.0
+        image_f, max_value, dtype = _as_count_image(img)
 
         h, w = image_f.shape[:2]
 
@@ -96,15 +107,19 @@ class StrayLightNoise(BaseNoise):
 
         sigma = min(h, w) * self.sigma_ratio
 
-        y_coords, x_coords = np.mgrid[0:h, 0:w]
-        stray_light = self.max_intensity * np.exp(
-            -((x_coords - cx) ** 2 + (y_coords - cy) ** 2) / (2 * sigma ** 2)
-        )
+        noisy = np.empty_like(image_f, dtype=np.float32)
+        x_coords = np.arange(w, dtype=np.float32)[np.newaxis, :]
+        sigma2 = np.float32(2.0 * sigma ** 2)
+        chunk_rows = 512
 
-        noisy = image_f + stray_light
-        noisy = np.clip(noisy, 0, 255).astype(np.uint8)
+        for y0 in range(0, h, chunk_rows):
+            y1 = min(h, y0 + chunk_rows)
+            y_coords = np.arange(y0, y1, dtype=np.float32)[:, np.newaxis]
+            dist2 = (x_coords - cx) ** 2 + (y_coords - cy) ** 2
+            stray_light = self.max_intensity * np.exp(-dist2 / sigma2)
+            noisy[y0:y1] = image_f[y0:y1] + stray_light.astype(np.float32, copy=False)
 
-        return img.with_image(noisy)
+        return img.with_image(_clip_to_dtype(noisy, max_value, dtype))
 
     def get_config(self) -> dict:
         return {

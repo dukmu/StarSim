@@ -27,6 +27,16 @@ from StarSim.core import (
 from StarSim.pipeline import Pipeline
 
 
+def finalize_image_array(image: np.ndarray, bit_depth: int = 8) -> np.ndarray:
+    """Return an image array in ADC/count scale with a storage dtype."""
+    if np.issubdtype(image.dtype, np.integer):
+        return image
+
+    max_value = 2 ** bit_depth - 1
+    dtype = np.uint8 if bit_depth <= 8 else np.uint16
+    return np.clip(image, 0, max_value).astype(dtype)
+
+
 def random_camera_pose(pose_cfg, rng):
     """Sample random camera pose (ra, dec, roll only)."""
     ra = rng.uniform(*pose_cfg['ra_range'])
@@ -88,14 +98,14 @@ def generate_one_image(args):
     if imaging_model == 'physics':
         # Quantize electron counts to ADC counts (with dark/read/ADC noise)
         quantized = renderer.add_noise_and_quantize(img.image, sensor, exposure, rng=rng)
-        # Apply gaussian/salt_pepper/stray_light to quantized image
-        img_for_noise = img.with_image(quantized.astype(np.float32))
+        # Apply gaussian/salt_pepper/stray_light in quantized count scale
+        img_for_noise = img.with_image(quantized)
         img = pipeline.run(img_for_noise, rng=rng)
-        final_image = np.clip(img.image, 0, 255).astype(np.uint8)
+        final_image = finalize_image_array(img.image, bit_depth=sensor.bit_depth)
     else:
         # Simple model: apply noise pipeline directly to rendered image
         img = pipeline.run(img, rng=rng)
-        final_image = np.clip(img.image, 0, 255).astype(np.uint8)
+        final_image = finalize_image_array(img.image, bit_depth=8)
 
     metadata = {
         'image_id': i,
@@ -266,7 +276,7 @@ Examples:
         starSim_dir = Path(__file__).parent
         config_path = starSim_dir / 'config' / 'default.yaml'
         if not config_path.exists():
-            config_path = Path(__file__).parent.parent / 'StarSim' / 'config' / 'default.yaml'
+            config_path = starSim_dir / 'config' / 'simple_realistic.yaml'
 
     if not os.path.exists(config_path):
         print(f"Error: config file not found: {config_path}")

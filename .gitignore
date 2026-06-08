@@ -47,3 +47,7 @@ assets/
 output_*/
 output-*/
 output/
+
+video_output_*
+video_output-*
+video_output/

@@ -47,15 +47,15 @@ class GaussianPSF(PSFInterface):
         y_max = min(image_size, int(center_y) + radius + 1)
 
         if x_min >= x_max or y_min >= y_max:
-            return np.zeros((0, 0)), (0, 0, 0, 0)
+            return np.zeros((0, 0), dtype=np.float32), (0, 0, 0, 0)
 
-        y_coords = (np.arange(y_min, y_max) + 0.5)[:, np.newaxis]
-        x_coords = (np.arange(x_min, x_max) + 0.5)[np.newaxis, :]
+        y_coords = (np.arange(y_min, y_max, dtype=np.float32) + 0.5)[:, np.newaxis]
+        x_coords = (np.arange(x_min, x_max, dtype=np.float32) + 0.5)[np.newaxis, :]
 
         r_squared = (x_coords - center_x)**2 + (y_coords - center_y)**2
         gaussian = amplitude * np.exp(-r_squared / (2 * self.sigma**2))
 
-        return gaussian, (x_min, x_max, y_min, y_max)
+        return gaussian.astype(np.float32, copy=False), (x_min, x_max, y_min, y_max)
 
     def to_dict(self) -> dict:
         return {'type': 'GaussianPSF', 'sigma': self.sigma}

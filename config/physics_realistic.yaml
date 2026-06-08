@@ -2,7 +2,7 @@
 imaging_model: "physics"
 
 sensor:
-  image_size: 512
+  image_size: 4096
   focal_length_mm: 16.0
   fov_deg: 15.0
 
@@ -15,23 +15,21 @@ physics:
   bit_depth: 8
   dark_current_eps: 340.0
   read_noise_electrons: 283.0
-  sigma_psf: 0.5
+  sigma_psf: 1.4
   sub_frame_dt_s: 0.005
   exposure_time_range: [0.5, 1.0]
 
 noise_chain:
   - type: motion_blur
-    wx_rad_range: [-0.035, 0.035] # (15*pi/180)/512=0.005rad/pixel
-    wy_rad_range: [-0.035, 0.035]
-    wz_rad_range: [-0.005, 0.005]
+    # Scaled from the 512px setting by 512/4096 to keep blur length similar in pixels.
+    wx_rad_range: [-0.004375, 0.004375]
+    wy_rad_range: [-0.004375, 0.004375]
+    wz_rad_range: [-0.000625, 0.000625]
     p: 0.5
 
   - type: gaussian
     mean: 0.0
     sigma: 0.02
-    p: 1.0
-  - type: salt_pepper
-    density: 0.00001
     p: 1.0
   - type: stray_light
     max_intensity: 30.0

@@ -52,7 +52,7 @@ class TestPhysicsSensorParams:
         """ADC conversion: electrons below FWC quantizes correctly."""
         ps = PhysicsSensorParams(fwc_electrons=8500, bit_depth=8)
         electrons = np.array([0.0, 4250.0, 8500.0])
-        counts = ps.adc_counts(electrons)
+        counts = ps.adc_counts(electrons, dither=False)
         expected = np.array([0, 127, 255], dtype=np.uint8)
         assert np.all(counts == expected)
 
@@ -60,16 +60,17 @@ class TestPhysicsSensorParams:
         """ADC conversion: electrons above FWC saturate."""
         ps = PhysicsSensorParams(fwc_electrons=8500, bit_depth=8)
         electrons = np.array([10000.0, 20000.0])
-        counts = ps.adc_counts(electrons)
+        counts = ps.adc_counts(electrons, dither=False)
         assert counts[0] == 255
         assert counts[1] == 255
 
     def test_adc_counts_dtype(self):
-        """ADC conversion returns uint8 regardless of bit_depth."""
+        """ADC conversion uses a dtype that can hold the configured bit depth."""
         ps = PhysicsSensorParams(fwc_electrons=8500, bit_depth=12)
         electrons = np.array([4250.0])
-        counts = ps.adc_counts(electrons)
-        assert counts.dtype == np.uint8
+        counts = ps.adc_counts(electrons, dither=False)
+        assert counts.dtype == np.uint16
+        assert counts[0] == 2047
 
     def test_dark_noise_electrons(self):
         """Dark noise includes dark current and read noise."""

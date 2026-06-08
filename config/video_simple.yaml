@@ -1,0 +1,40 @@
+# Simple model video sequence with continuous camera motion
+imaging_model: "simple"
+
+sensor:
+  image_size: 4096
+  focal_length_mm: 16.0
+  fov_deg: 15.0
+
+psf:
+  sigma: 1.4
+
+video:
+  output_dir: video_output_simple
+  num_frames: 120
+  workers: 4
+  fps: 30.0
+  exposure_time_s: 0.03
+  start_time_s: 0.0
+  initial_pose:
+    ra_deg: 120.0
+    dec_deg: 20.0
+    roll_deg: 0.0
+  motion:
+    ra_rate_deg_s: 0.40
+    dec_rate_deg_s: 0.03
+    roll_rate_deg_s: 0.80
+
+noise_chain:
+  - type: gaussian
+    mean: 0.0
+    sigma: 0.02
+    p: 1.0
+  - type: stray_light
+    max_intensity: 30.0
+    sigma_ratio: 0.25
+    p: 1.0
+
+catalog:
+  type: sao
+  path: assets/sao_sample_vmag6.2_th019.csv

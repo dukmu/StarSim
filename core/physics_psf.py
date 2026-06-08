@@ -44,7 +44,7 @@ class PhysicsGaussianPSF(PSFInterface):
         y_max = min(image_size, int(center_y) + radius + 1)
 
         if x_min >= x_max or y_min >= y_max:
-            return np.zeros((0, 0)), (0, 0, 0, 0)
+            return np.zeros((0, 0), dtype=np.float32), (0, 0, 0, 0)
 
         # Vectorized 1D Gaussian integral for each pixel coordinate
         # Integral of normalized Gaussian over [x_i-0.5, x_i+0.5]:
@@ -53,8 +53,8 @@ class PhysicsGaussianPSF(PSFInterface):
         sqrt2 = np.sqrt(2.0)
         half = 0.5
 
-        x_coords = np.arange(x_min, x_max) + 0.5  # pixel centers
-        y_coords = np.arange(y_min, y_max) + 0.5
+        x_coords = np.arange(x_min, x_max, dtype=np.float32) + 0.5  # pixel centers
+        y_coords = np.arange(y_min, y_max, dtype=np.float32) + 0.5
 
         # 1D integrals using erf
         a_x = (x_coords - 0.5 - center_x) / (sigma * sqrt2)
@@ -68,7 +68,7 @@ class PhysicsGaussianPSF(PSFInterface):
         # Outer product: g_xy[i,j] = g_x[i] * g_y[j]
         patch = amplitude * np.outer(g_y, g_x)
 
-        return patch, (x_min, x_max, y_min, y_max)
+        return patch.astype(np.float32, copy=False), (x_min, x_max, y_min, y_max)
 
     def to_dict(self) -> dict:
         return {'type': 'PhysicsGaussianPSF', 'sigma': self.sigma}

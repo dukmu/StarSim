@@ -1,0 +1,49 @@
+# Physics model video sequence with continuous camera motion
+imaging_model: "physics"
+
+sensor:
+  image_size: 4096
+  focal_length_mm: 16.0
+  fov_deg: 15.0
+
+physics:
+  aperture_radius_mm: 16.0
+  quantum_efficiency: 0.7
+  optical_efficiency: 0.85
+  v_bandwidth_um: 0.089
+  fwc_electrons: 8500
+  bit_depth: 8
+  dark_current_eps: 340.0
+  read_noise_electrons: 283.0
+  sigma_psf: 1.4
+  sub_frame_dt_s: 0.005
+
+video:
+  output_dir: video_output_physics
+  num_frames: 120
+  workers: 4
+  fps: 30.0
+  exposure_time_s: 0.03
+  start_time_s: 0.0
+  initial_pose:
+    ra_deg: 120.0
+    dec_deg: 20.0
+    roll_deg: 0.0
+  motion:
+    ra_rate_deg_s: 0.40
+    dec_rate_deg_s: 0.03
+    roll_rate_deg_s: 0.80
+
+noise_chain:
+  - type: gaussian
+    mean: 0.0
+    sigma: 0.02
+    p: 1.0
+  - type: stray_light
+    max_intensity: 30.0
+    sigma_ratio: 0.25
+    p: 1.0
+
+catalog:
+  type: sao
+  path: assets/sao_sample_vmag6.2_th019.csv

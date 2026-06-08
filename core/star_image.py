@@ -11,12 +11,12 @@ smear (quaternion + RK4 attitude propagation), use PhysicsStarImage.
 """
 
 import numpy as np
-from scipy import ndimage
 
 from .sensor import SensorParams
 from .psf import PSFInterface, GaussianPSF
 from .star_catalog import ProjectedStars
 from .image_with_meta import ImageWithMeta
+from .motion_blur_psf import generate_blur_gaussian_psf
 
 
 def vmag_to_gray(vmag: np.ndarray) -> np.ndarray:
@@ -100,10 +100,11 @@ class BaseStarImage:
                                   sensor: SensorParams,
                                   wx_rad_s: float, wy_rad_s: float,
                                   exposure_time_s: float) -> np.ndarray:
-        """Render star image with motion blur via shift-and-add.
+        """Render star image with motion blur via per-star line-segment PSF.
 
-        Converts angular velocity to image-plane shift, then accumulates
-        N sub-frames along the motion trajectory.
+        Converts angular velocity to motion trail parameters (Lxy, sina, cosa),
+        then renders each star with a blurred PSF distributed along the motion
+        trajectory. Aligned with draw_blur.py approach.
 
         @param projected_stars: stars to render
         @param sensor: sensor geometry
@@ -113,37 +114,63 @@ class BaseStarImage:
         @return: motion-blurred image
         """
         # Convert angular velocity to image-plane shift
-        # wx_rad → pitch angle rate → shift in focal plane Y
-        # wy_rad → yaw angle rate → shift in focal plane X
         f_mm = sensor.focal_length_mm
         pixel_size_mm = sensor.pixel_size_mm
 
-        # Shift in mm over full exposure
         shift_x_mm = f_mm * np.tan(wy_rad_s * exposure_time_s)
         shift_y_mm = f_mm * np.tan(wx_rad_s * exposure_time_s)
 
-        # Convert to pixels
         shift_x_px = shift_x_mm / pixel_size_mm
         shift_y_px = shift_y_mm / pixel_size_mm
 
-        motion_length_px = np.sqrt(shift_x_px**2 + shift_y_px**2)
+        # Motion trail length and direction
+        Lxy = np.sqrt(shift_x_px**2 + shift_y_px**2)
 
-        # Number of samples along trajectory
-        n_samples = max(5, int(motion_length_px * 2))
+        if Lxy > 0.01:
+            cosa = shift_x_px / Lxy
+            sina = shift_y_px / Lxy
+        else:
+            cosa, sina = 1.0, 0.0
+            Lxy = 0.0
 
-        # Shift-and-add: render once, then shift and accumulate
-        base_image = np.zeros((sensor.image_size, sensor.image_size), dtype=np.float32)
-        self._add_stars_to_image(base_image, projected_stars, sensor)
+        blur_sigma = self.psf.sigma
 
-        accumulated = np.zeros((sensor.image_size, sensor.image_size), dtype=np.float64)
-        for t in np.linspace(-0.5, 0.5, n_samples):
-            dx = shift_x_px * t
-            dy = shift_y_px * t
-            shifted = ndimage.shift(base_image, [dy, dx], order=1, mode='constant', cval=0)
-            accumulated += shifted
+        # Render each star with blur PSF
+        image = np.zeros((sensor.image_size, sensor.image_size), dtype=np.float32)
+        self._add_stars_with_blur(image, projected_stars, sensor, Lxy, sina, cosa, blur_sigma)
+        return image
 
-        accumulated /= n_samples
-        return accumulated.astype(np.float32)
+    def _add_stars_with_blur(self, image: np.ndarray,
+                              projected_stars: ProjectedStars,
+                              sensor: SensorParams,
+                              Lxy: float, sina: float, cosa: float,
+                              blur_sigma: float) -> None:
+        """Add stars with motion blur PSF to image (in-place).
+
+        Uses generate_blur_gaussian_psf: line-segment distributed PSF
+        with perpendicular Gaussian decay and endpoint fade-out.
+        """
+        px = projected_stars.pixel_coords[:, 0]
+        py = projected_stars.pixel_coords[:, 1]
+        vmag = projected_stars.vmag
+        amplitudes = vmag_to_gray(vmag)
+
+        for i in range(len(px)):
+            cx = px[i] + 0.5
+            cy = py[i] + 0.5
+            amp = amplitudes[i]
+
+            if Lxy > 0.01:
+                psf_patch, (x_min, x_max, y_min, y_max) = generate_blur_gaussian_psf(
+                    cx, cy, amp, blur_sigma, Lxy, sina, cosa, sensor.image_size
+                )
+            else:
+                psf_patch, (x_min, x_max, y_min, y_max) = self.psf.generate(
+                    cx, cy, amp, sensor.image_size
+                )
+
+            if psf_patch.size > 0 and psf_patch.max() > 0:
+                image[y_min:y_max, x_min:x_max] += psf_patch
 
     def _add_stars_to_image(self, image: np.ndarray, projected_stars: ProjectedStars,
                             sensor: SensorParams) -> None:
