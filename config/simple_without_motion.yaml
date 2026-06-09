@@ -2,12 +2,12 @@
 imaging_model: "simple"
 
 sensor:
-  image_size: 512
+  image_size: 2048
   focal_length_mm: 16.0
   fov_deg: 15.0
 
 psf:
-  sigma: 0.8
+  sigma: 1.0
 
 noise_chain:
   - type: motion_blur
@@ -17,14 +17,14 @@ noise_chain:
     p: 0.0
   - type: gaussian
     mean: 0.0
-    sigma: 0.02
+    sigma: 0.045
     p: 1.0
   - type: salt_pepper
     density: 0.00001
     p: 1.0
   - type: stray_light
-    max_intensity: 30.0
-    sigma_ratio: 0.25
+    max_intensity: 45.0
+    sigma_ratio: 0.22
     p: 1.0
 
 camera_pose:
