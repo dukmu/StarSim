@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Union
 
 from ..noise.base import BaseNoise
-from ..noise.simplenoise import GaussianNoise, SaltPepperNoise, StrayLightNoise
+from ..noise.simplenoise import GaussianNoise, SaltPepperNoise, StrayLightNoise, SmoothStrayLightNoise
 from ..core.image_with_meta import ImageWithMeta
 
 
@@ -14,6 +14,7 @@ NOISE_REGISTRY = {
     'gaussian': GaussianNoise,
     'salt_pepper': SaltPepperNoise,
     'stray_light': StrayLightNoise,
+    'smooth_stray_light': SmoothStrayLightNoise,
 }
 
 

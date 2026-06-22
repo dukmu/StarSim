@@ -81,6 +81,7 @@ def render_video_frame(i: int, config: dict, stars: np.ndarray, catalog_path: Pa
         catalog_path=str(catalog_path),
         wx_rad_s=wx_rad, wy_rad_s=wy_rad, wz_rad_s=wz_rad,
     )
+    img.extra.update({'frame_id': i, 'time_s': float(t_s)})
 
     if imaging_model == 'physics':
         quantized = renderer.add_noise_and_quantize(img.image, sensor, exposure, rng=rng)
