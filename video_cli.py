@@ -110,8 +110,17 @@ def render_video_frame(i: int, config: dict, stars: np.ndarray, catalog_path: Pa
         'star_vmag': img.star_vmag.tolist() if img.star_vmag is not None else [],
         'catalog_path': img.catalog_path,
         'stars': [
-            {'x': float(c[0]), 'y': float(c[1])}
-            for c in (img.star_coords if img.star_coords is not None else [])
+            {
+                'x': float(c[0]),
+                'y': float(c[1]),
+                'id': int(hr_id),
+                'catalog_id': int(hr_id),
+                'hr_id': int(hr_id),
+            }
+            for c, hr_id in zip(
+                (img.star_coords if img.star_coords is not None else []),
+                (img.star_hr_id if img.star_hr_id is not None else []),
+            )
         ],
     }
     return final_image, metadata
