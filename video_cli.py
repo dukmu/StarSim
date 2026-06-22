@@ -65,6 +65,7 @@ def render_video_frame(i: int, config: dict, stars: np.ndarray, catalog_path: Pa
     frame_dt = 1.0 / fps
     start_time = float(video_cfg.get('start_time_s', 0.0))
     exposure = float(video_cfg.get('exposure_time_s', frame_dt))
+    simulate_motion_blur = bool(video_cfg.get('simulate_motion_blur', True))
     t_s = start_time + i * frame_dt
 
     renderer, sensor = create_renderer(config, rng=rng)
@@ -73,13 +74,16 @@ def render_video_frame(i: int, config: dict, stars: np.ndarray, catalog_path: Pa
 
     ra, dec, roll = pose_at_time(video_cfg, t_s)
     wx_rad, wy_rad, wz_rad = angular_velocity_for_pose(video_cfg, dec)
+    render_wx_rad = wx_rad if simulate_motion_blur else 0.0
+    render_wy_rad = wy_rad if simulate_motion_blur else 0.0
+    render_wz_rad = wz_rad if simulate_motion_blur else 0.0
 
     img = renderer.generate_from_catalog(
         stars, sensor,
         ra_0=ra, dec_0=dec, roll_deg=roll,
         exposure_time_s=exposure,
         catalog_path=str(catalog_path),
-        wx_rad_s=wx_rad, wy_rad_s=wy_rad, wz_rad_s=wz_rad,
+        wx_rad_s=render_wx_rad, wy_rad_s=render_wy_rad, wz_rad_s=render_wz_rad,
     )
     img.extra.update({'frame_id': i, 'time_s': float(t_s)})
 
@@ -96,6 +100,7 @@ def render_video_frame(i: int, config: dict, stars: np.ndarray, catalog_path: Pa
         'time_s': float(t_s),
         'frame_dt_s': float(frame_dt),
         'exposure_time_s': float(exposure),
+        'simulate_motion_blur': bool(simulate_motion_blur),
         'imaging_model': imaging_model,
         'camera_pose': {
             'ra_deg': float(ra),
@@ -104,6 +109,11 @@ def render_video_frame(i: int, config: dict, stars: np.ndarray, catalog_path: Pa
             'wx_rad_s': float(wx_rad),
             'wy_rad_s': float(wy_rad),
             'wz_rad_s': float(wz_rad),
+        },
+        'render_motion': {
+            'wx_rad_s': float(render_wx_rad),
+            'wy_rad_s': float(render_wy_rad),
+            'wz_rad_s': float(render_wz_rad),
         },
         'video_motion': video_cfg.get('motion', {}),
         'sensor': sensor.to_dict(),

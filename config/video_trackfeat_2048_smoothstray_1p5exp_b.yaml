@@ -1,0 +1,45 @@
+# 2048 long sequence with deterministic smooth stray-light motion.
+imaging_model: "simple"
+
+sensor:
+  image_size: 2048
+  focal_length_mm: 16.0
+  fov_deg: 15.0
+
+psf:
+  sigma: 1.0
+
+video:
+  output_dir: video_output_trackfeat_2048_smoothstray_1p5exp_b
+  num_frames: 360
+  workers: 8
+  fps: 30.0
+  exposure_time_s: 0.08
+  simulate_motion_blur: true
+  start_time_s: 0.0
+  initial_pose:
+    ra_deg: 134.0
+    dec_deg: 17.5
+    roll_deg: 15.0
+  motion:
+    ra_rate_deg_s: 1.5
+    dec_rate_deg_s: -0.06
+    roll_rate_deg_s: 1.2
+
+noise_chain:
+  - type: gaussian
+    mean: 0.0
+    sigma: 0.045
+    p: 1.0
+  - type: smooth_stray_light
+    max_intensity: 36.0
+    sigma_ratio: 0.2
+    center_start: [1.15, -0.05]
+    velocity: [-0.03, 0.07]
+    oscillation: [0.015, 0.018]
+    oscillation_hz: 0.07
+    p: 1.0
+
+catalog:
+  type: sao
+  path: assets/sao_sample_vmag6.2_th019.csv
