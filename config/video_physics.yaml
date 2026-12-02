@@ -39,11 +39,24 @@ noise_chain:
     mean: 0.0
     sigma: 0.02
     p: 1.0
-  - type: stray_light
-    max_intensity: 30.0
-    sigma_ratio: 0.25
-    p: 1.0
+  - type: smooth_stray_light
+    stage: pre_adc
+    profile: limb
+    max_intensity: 16000.0
+    sigma_ratio: 0.22
+    center_start: [0.04, 0.5]
+    velocity: [0.04, 0.0]
+    angle_deg: 180
+  - type: smooth_stray_light
+    stage: pre_adc
+    profile: ghost
+    max_intensity: 9000.0
+    sigma_ratio: 0.12
+    center_start: [0.25, 0.7]
+    velocity: [0.05, -0.03]
+    axis_ratio: 0.8
 
 catalog:
-  type: sao
-  path: assets/sao_sample_vmag6.2_th019.csv
+  type: hip
+  namespace: Hipparcos
+  path: assets/hipparcos_v6p2.csv

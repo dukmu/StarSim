@@ -1,0 +1,36 @@
+imaging_model: physics
+
+sensor:
+  image_size: 1024
+  focal_length_mm: 16.0
+  fov_deg: 15.0
+
+physics:
+  zeropoint_mag: 16.66
+  sigma_psf: 1.0
+  dark_current_eps: 0
+  read_noise_electrons: 10.6
+  fwc_electrons: 131070
+  bit_depth: 16
+  bias_adu: 32768
+  gain_e_per_adu: 2.0
+
+camera_pose:
+  ra_range: [142.34, 142.34]
+  dec_range: [22.16, 22.16]
+  roll_range: [0, 0]
+  exposure_time_range_s: [0.1, 0.1]
+
+noise_chain:
+  - type: smooth_stray_light
+    stage: pre_adc
+    profile: limb
+    center_start: [1, 0.5]
+    angle_deg: 0
+    max_intensity: 150       # e-/px/s, or 15 e-/px in the 0.1 s exposure
+    sigma_ratio: 0.5233
+
+catalog:
+  type: random
+  namespace: Synthetic
+  n_stars: 6000

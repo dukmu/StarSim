@@ -5,7 +5,8 @@ import pytest
 from StarSim.core.physics_sensor import PhysicsSensorParams
 from StarSim.core.physics_psf import PhysicsGaussianPSF
 from StarSim.core.physics_star_image import PhysicsStarImage
-from StarSim.core.star_catalog import SAOCatalog, ProjectedStars
+from StarSim.core.star_catalog import ProjectedStars
+from StarSim.core.fits_writer import write_fits
 
 
 class TestPhysicsStarImage:
@@ -28,13 +29,9 @@ class TestPhysicsStarImage:
 
     @pytest.fixture
     def catalog(self):
-        """Load SAO catalog."""
-        import os
-        path = os.path.join(os.path.dirname(__file__), '..', 'assets', 'sao_sample_vmag6.2_th019.csv')
-        if not os.path.exists(path):
-            pytest.skip("SAO catalog not found")
-        catalog = SAOCatalog(path)
-        return catalog.load()
+        """A few bright stars around the test boresight."""
+        return np.array([[1.0, 1.0, 2.0, 1], [359.0, -2.0, 3.0, 2],
+                         [4.0, -3.0, 4.0, 3]])
 
     def test_renderer_has_psf(self, renderer):
         """Renderer should have a PhysicsGaussianPSF."""
@@ -43,6 +40,18 @@ class TestPhysicsStarImage:
     def test_renderer_has_physics_sensor(self, renderer, physics_sensor):
         """Renderer should have a PhysicsSensorParams."""
         assert isinstance(renderer.physics_sensor, PhysicsSensorParams)
+
+    def test_fits_wcs_matches_nonzero_roll(self, tmp_path, physics_sensor, catalog):
+        fits = pytest.importorskip('astropy.io.fits')
+        astropy_wcs = pytest.importorskip('astropy.wcs')
+        projected = ProjectedStars.from_catalog(catalog, physics_sensor, roll_deg=31.0)
+        path = tmp_path / 'frame.fits'
+        image = np.zeros((physics_sensor.image_size, physics_sensor.image_size))
+        write_fits(path, image, {'sensor': physics_sensor.to_dict(),
+                                 'camera_pose': {'roll_deg': 31.0}})
+        predicted = astropy_wcs.WCS(fits.getheader(path)).all_world2pix(
+            catalog[projected.indices, :2], 0)
+        np.testing.assert_allclose(predicted, projected.pixel_coords, atol=1e-8)
 
     def test_generate_returns_image_with_meta(self, renderer, physics_sensor, catalog):
         """generate_from_catalog returns ImageWithMeta."""

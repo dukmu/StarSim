@@ -2,7 +2,8 @@
 
 from .sensor import SensorParams
 from .physics_sensor import PhysicsSensorParams
-from .star_catalog import SAOCatalog, RandomCatalog, ProjectedStars
+from .star_catalog import (SAOCatalog, HipparcosCatalog, CSVStarCatalog,
+                           RandomCatalog, ProjectedStars, load_catalog)
 from .psf import PSFInterface, GaussianPSF
 from .physics_psf import PhysicsGaussianPSF
 from .star_image import BaseStarImage
@@ -17,6 +18,9 @@ __all__ = [
     'PhysicsSensorParams',
     # Star catalog
     'SAOCatalog',
+    'HipparcosCatalog',
+    'CSVStarCatalog',
+    'load_catalog',
     'RandomCatalog',
     'ProjectedStars',
     # PSF models

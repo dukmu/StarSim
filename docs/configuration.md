@@ -1,155 +1,91 @@
-# 配置文件详解
+# 配置格式
 
-## 完整配置示例
+两个 CLI 共用 YAML 格式。配置在生成帧前检查键名、取值和曝光范围。保留旧配置中的 `physics.exposure_time_range`、`camera_pose.exposure_time_range` 和 `noise_chain` 中的 `motion_blur` 写法。
+
+## 模式、相机与星表
+
+| 字段 | 支持的值 |
+| --- | --- |
+| `imaging_model` | `simple`（默认）或 `physics` |
+| `sensor.image_size` | 正整数，方形图像的边长，px |
+| `sensor.fov_deg` | 图像一条边对应的全视场角，度，介于 0 和 180 之间 |
+| `sensor.focal_length_mm` | 正数，mm，与视场角和边长一起确定像元尺度 |
+| `psf.sigma` | 简单模式高斯 PSF 标准差，px |
+| `catalog.type` | `hip`（亦可写 `hipparcos`）、`sao`、`csv`、`gaia` 或 `random` |
+| `catalog.path` | 绝对路径或相对于 StarSim 根目录的路径 |
+| `catalog.namespace` | 输出中记录的星表及源编号体系，例如 `Gaia DR3` |
+| `catalog.max_mag` | 可选的最暗星等阈值（含） |
+| `catalog.n_stars` | 随机星表的星数，默认 5,000，使用 `--seed` 可复现 |
+
+通用 CSV 和 Gaia CSV 读取 `source_id,ra,dec,magnitude`，或者用 `phot_g_mean_mag` 提供星等。`hip` 也支持原始 `hip_main.dat`，`sao` 也支持原始固定宽度文件和旧 `x,y,z,Vmag,HR` CSV。CSV 和原表可用 gzip。位置和星等直接使用所选表的历元及通带。用于多星表比较时，应在输入文件中对齐坐标历元和测光系统。
+
+## 单张与视频
 
 ```yaml
-# 渲染模式：simple 或 physics
-imaging_model: "physics"
-
-sensor:
-  image_size: 512          # 图像尺寸（像素，正方形）
-  focal_length_mm: 16.0     # 焦距（毫米）
-  fov_deg: 15.0            # 视场角（度）
-
-physics:
-  # 光学参数
-  aperture_radius_mm: 16.0       # 入瞳半径（毫米），影响光通量
-  optical_efficiency: 0.85      # 光学透过率（0-1）
-  quantum_efficiency: 0.7       # 传感器量子效率（0-1），光子转电子比例
-  v_bandwidth_um: 0.089         # V波段带宽（微米）
-
-  # 探测器参数
-  fwc_electrons: 8500           # 满阱容量（电子数）
-  bit_depth: 8                  # ADC 位数（8bit = 0-255）
-  dark_current_eps: 340.0      # 暗电流（电子/像素/秒）
-  read_noise_electrons: 283.0   # 读出噪声 RMS（电子）
-
-  # PSF 和运动模糊
-  sigma_psf: 1.2                # 高斯 PSF 标准差（像素）
-  sub_frame_dt_s: 0.005         # motion blur 子帧时长（秒）
-  exposure_time_range: [0.5, 1.0]  # 曝光时间随机范围（秒）
-
-noise_chain:
-  - type: motion_blur            # 运动模糊（渲染阶段实现）
-    wx_rad_range: [-0.035, 0.035]  # X轴角速度范围（弧度/秒）
-    wy_rad_range: [-0.035, 0.035]  # Y轴角速度范围
-    wz_rad_range: [-0.005, 0.005]  # Z轴（光轴）角速度范围
-    p: 0.5                       # 启用概率（0-1）
-
-  - type: gaussian              # 高斯噪声
-    mean: 0.0
-    sigma: 0.02
-    p: 1.0
-
-  - type: salt_pepper           # 椒盐噪声
-    density: 0.00001
-    p: 1.0
-
-  - type: stray_light          # 杂散光
-    max_intensity: 30.0
-    sigma_ratio: 0.25
-    p: 1.0
-
 camera_pose:
-  ra_range: [0.0, 360.0]        # 视轴赤经范围（度）
-  dec_range: [-85.0, 85.0]      # 视轴赤纬范围（度）
-  roll_range: [0.0, 360.0]      # 绕光轴旋转范围（度）
-
-catalog:
-  type: sao
-  path: assets/sao_sample_vmag6.2_th019.csv
+  ra_range: [142, 142]
+  dec_range: [22, 22]
+  roll_range: [27, 27]
+  exposure_time_range_s: [0.25, 0.25]
+motion_blur:
+  p: 1.0
+  wx_rad_range: [0, 0]
+  wy_rad_range: [0.12, 0.12]
+  wz_rad_range: [0, 0]
 ```
 
-## 字段详解
+姿态范围用度，曝光范围用秒，三轴角速度范围使用相机坐标系和 rad/s。两个相同端点固定一个参数。没有 `motion_blur` 时也可在 `camera_pose` 设置固定的 `wx_rad_s`、`wy_rad_s`、`wz_rad_s`。静态帧的默认角速度为零。`--pose RA DEC ROLL` 覆盖姿态范围。可选的 `camera_pose.time` 使用带引号的 UTC 时间戳。
 
-### imaging_model
+视频使用 `video.fps`、`video.exposure_time_s`、`video.start_time_s`、`video.initial_pose` 和 `video.motion`。初始姿态键为 `ra_deg`、`dec_deg`、`roll_deg`。视频速度为 `ra_rate_deg_s`、`dec_rate_deg_s`、`roll_rate_deg_s`，进入渲染前会换算成相机三轴速度。`video.simulate_motion_blur` 默认开启。`video.num_frames`、`video.workers`、`video.output_dir` 可由命令行覆盖。预设允许曝光跨越多个帧起点，用于采样重叠的曝光窗口。
 
-**值**: `"simple"` 或 `"physics"`
+## 物理传感器
 
-- `simple`：简单模型，星等直接映射为灰度值，无光子统计
-- `physics`：物理模型，基于光子通量和传感器物理特性的真实渲染
+| `physics` 字段 | 单位或含义 |
+| --- | --- |
+| `aperture_radius_mm`、`v_bandwidth_um` | 入瞳半径 mm、V 通带宽度 μm |
+| `optical_efficiency`、`quantum_efficiency` | 光学透过率、量子效率，范围 0–1 |
+| `zeropoint_mag` | 可选的探测零点，产生 1 e⁻/s 的星等。设置后直接按星等求电子数率 |
+| `sigma_psf`、`sub_frame_dt_s` | 高斯标准差 px、运动子曝光时长上限 s |
+| `fwc_electrons`、`dark_current_eps` | 满阱 e⁻、暗电流 e⁻/px/s |
+| `read_noise_electrons` | 单次读出噪声标准差 e⁻ |
+| `bit_depth`、`bias_adu`、`gain_e_per_adu` | ADC 位深 1–16、偏置 ADU、增益 e⁻/ADU。增益为 0 时按满阱和位深推导 |
+| `shot_noise`、`adc_dither` | 泊松散粒采样和 ADC 抖动，默认开启。两者关闭且读噪声为 0 时，可生成确定性曝光对照 |
 
-### sensor 组
+## 杂散光与噪声
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `image_size` | int | 输出图像尺寸（宽高相同，单位像素） |
-| `focal_length_mm` | float | 镜头焦距，影响视场大小和像素尺度 |
-| `fov_deg` | float | 对角线视场角（度） |
+```yaml
+noise_chain:
+  - type: stray_light
+    stage: pre_adc
+    profile: [gaussian, limb, ghost]
+    sources: 2
+    max_intensity: 1800
+    sigma_ratio: 0.25
+    axis_ratio: 0.75
+    p: 1.0
+```
 
-### physics 组（仅 imaging_model=physics 时生效）
+| 参数 | 含义 |
+| --- | --- |
+| `type` | `stray_light` 按帧抽样边缘源，`smooth_stray_light` 按时间移动单个源。多个连续源可配置为多项 |
+| `profile` | `gaussian` 高斯光斑、`limb` 边缘散射梯度、`ghost` 环形鬼影。`stray_light` 可在列表内为每个源独立抽样 |
+| `stage` | 默认 `post_adc`，强度用 ADU。`pre_adc` 用于物理模式，峰值强度单位为 e⁻/px/s，乘曝光后采样泊松电子数 |
+| `sigma_ratio` | 高斯宽度、散射衰减长度或鬼影半径与短边长度的比例 |
+| `axis_ratio`、`angle_deg`、`ghost_width_ratio` | 椭圆轴比、方向角、鬼影环宽相对半径的比例 |
+| `sources` | 随机分布的源数，配置强度在这些源之间均分 |
+| `center_start`、`velocity` | 连续源的初始归一化位置和速度，单位为画幅、画幅/s |
+| `oscillation`、`oscillation_hz` | 连续源的振幅（画幅）和频率（Hz） |
+| `p` | 每帧启用该效果的概率 0–1，默认 1 |
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `aperture_radius_mm` | float | 入瞳半径，决定集光面积 A=πr² |
-| `optical_efficiency` | float | 光学系统透过率，损失因子 |
-| `quantum_efficiency` | float | 量子效率，光子→电子转换比例 |
-| `v_bandwidth_um` | float | V波段有效带宽（μm），用于光子通量计算 |
-| `fwc_electrons` | float | 满阱容量，像素最大容纳电子数 |
-| `bit_depth` | int | ADC 位数，决定量化级数 2^n |
-| `dark_current_eps` | float | 暗电流（电子/像素/秒），热噪声源 |
-| `read_noise_electrons` | float | 读出噪声 RMS（电子），ADC 噪声 |
-| `sigma_psf` | float | PSF 高斯半径（像素），影响星点扩散大小 |
-| `sub_frame_dt_s` | float | motion blur 子帧时长（秒），越小越精细但越慢 |
-| `exposure_time_range` | list[2] | 曝光时间随机范围 [min, max]（秒） |
+`gaussian` 的 `mean`、`sigma` 以 ADC 满量程为单位，`salt_pepper` 的 `density` 控制随机亮脉冲密度。二者均在 ADC 后叠加。
 
-### noise_chain 组
+## 输出与性能
 
-各类型噪声在渲染后按顺序施加。
+```yaml
+output:
+  png_compress_level: 1
+  fits: true
+  preview: true
+```
 
-#### motion_blur
-
-运动模糊效果，在渲染阶段通过子帧重投影实现。
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `wx_rad_range` | list[2] | X轴角速度范围（弧度/秒），绕相机 X 轴 |
-| `wy_rad_range` | list[2] | Y轴角速度范围（弧度/秒） |
-| `wz_rad_range` | list[2] | Z轴角速度范围（弧度/秒），绕光轴旋转 |
-| `p` | float | 启用概率，1.0 = 必定启用，0.5 = 50%概率启用 |
-
-**注意**：`motion_blur` 的角速度参数在 `camera_pose` 中也有独立的固定值定义。当前实现优先从 `noise_chain.motion_blur` 采样（支持概率），若未配置则回退到 `camera_pose` 中的固定值。
-
-#### gaussian
-
-加性高斯噪声。
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `mean` | float | 高斯噪声均值 |
-| `sigma` | float | 高斯噪声标准差 |
-| `p` | float | 启用概率 |
-
-#### salt_pepper
-
-椒盐噪声（随机坏点）。
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `density` | float | 坏点密度（0-1），表示被污染像素比例 |
-| `p` | float | 启用概率 |
-
-#### stray_light
-
-杂散光污染，模拟传感器内的光学串扰。
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `max_intensity` | float | 最大杂散光强度 |
-| `sigma_ratio` | float | 杂散光空间分布的相对标准差 |
-| `p` | float | 启用概率 |
-
-### camera_pose 组
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `ra_range` | list[2] | 视轴赤经范围（度） |
-| `dec_range` | list[2] | 视轴赤纬范围（度） |
-| `roll_range` | list[2] | 绕光轴旋转角度范围（度） |
-
-### catalog 组
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `type` | string | 星表类型，目前支持 `"sao"` |
-| `path` | string | 星表 CSV 文件路径（相对于项目根目录） |
+`png_compress_level` 的取值为 0–9，控制压缩耗时和文件大小，各档位像素值相同。`fits` 和 `preview` 控制单张入口的派生输出。只消费图像和标签时可关闭二者。固定 `--seed` 后，结果对 worker 数量保持一致。

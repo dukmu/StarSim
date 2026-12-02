@@ -1,0 +1,35 @@
+# 与 SkyTwin 对比用的配置：参数严格对齐 spec_common.md
+# 关键点：read_noise/dark 已按物理修正；bias_adu 让零均值读出噪声不被裁掉
+imaging_model: "physics"
+
+sensor:
+  image_size: 1024
+  focal_length_mm: 16.0
+  fov_deg: 12.0
+
+physics:
+  aperture_radius_mm: 16.0
+  zeropoint_mag: 16.66             # Gaia G 对应 1 个探测电子每秒
+  optical_efficiency: 0.85
+  v_bandwidth_um: 0.089
+  fwc_electrons: 131070.0
+  bit_depth: 16
+  dark_current_eps: 0.0            # 与 SkyTwin 场景一致：先隔离
+  read_noise_electrons: 10.6
+  bias_adu: 32768.0                # 16bit 中点偏置
+  gain_e_per_adu: 2.0              # 对齐 SkyTwin，2 e-/ADU
+  sigma_psf: 1.0                   # 与 SkyTwin fwhm_px=2.3548 对应
+  sub_frame_dt_s: 0.005
+
+noise_chain: []                    # 物理链已含 Poisson 光子+暗流+读出；不叠加经验噪声
+
+camera_pose:
+  exposure_time_range_s: [0.1, 0.1]
+  ra_range: [142.34, 142.34]
+  dec_range: [22.16, 22.16]
+  roll_range: [0.0, 0.0]
+
+catalog:
+  type: csv
+  namespace: Gaia DR3
+  path: ../catalogs/gaia_dr3_12deg.csv

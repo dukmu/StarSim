@@ -12,11 +12,12 @@ psf:
 noise_chain: []
 
 camera_pose:
+  exposure_time_range_s: [0.5, 1.0]
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
-  exposure_time_range: [0.5, 1.0]
 
 catalog:
-  type: sao
-  path: assets/sao_sample_vmag6.2_th019.csv
+  type: hip
+  namespace: Hipparcos
+  path: assets/hipparcos_v6p2.csv

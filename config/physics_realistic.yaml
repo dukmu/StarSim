@@ -17,30 +17,35 @@ physics:
   read_noise_electrons: 283.0
   sigma_psf: 1.4
   sub_frame_dt_s: 0.005
-  exposure_time_range: [0.5, 1.0]
+
+motion_blur:
+  # Scaled from the 512px setting by 512/4096 to keep blur length similar in pixels.
+  wx_rad_range: [-0.004375, 0.004375]
+  wy_rad_range: [-0.004375, 0.004375]
+  wz_rad_range: [-0.000625, 0.000625]
+  p: 0.5
 
 noise_chain:
-  - type: motion_blur
-    # Scaled from the 512px setting by 512/4096 to keep blur length similar in pixels.
-    wx_rad_range: [-0.004375, 0.004375]
-    wy_rad_range: [-0.004375, 0.004375]
-    wz_rad_range: [-0.000625, 0.000625]
-    p: 0.5
-
   - type: gaussian
     mean: 0.0
     sigma: 0.02
     p: 1.0
   - type: stray_light
-    max_intensity: 30.0
+    stage: pre_adc
+    profile: [gaussian, limb, ghost]
+    max_intensity: 1800.0            # peak e-/pixel/s before ADC
     sigma_ratio: 0.25
+    sources: 2
+    axis_ratio: 0.75
     p: 1.0
 
 camera_pose:
+  exposure_time_range_s: [0.5, 1.0]
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
 
 catalog:
-  type: sao
-  path: assets/sao_sample_vmag6.2_th019.csv
+  type: hip
+  namespace: Hipparcos
+  path: assets/hipparcos_v6p2.csv

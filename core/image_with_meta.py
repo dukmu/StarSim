@@ -11,9 +11,8 @@ from .sensor import SensorParams
 class ImageWithMeta:
     """Star image bundled with projection metadata.
 
-    This container flows through the noise pipeline, allowing each stage
-    to access the original star information (needed for re-rendering with
-    motion blur) and camera parameters.
+    The renderer sets the projection metadata, and detector and noise stages
+    retain it while replacing the pixel array.
 
     Attributes:
         image: the image array (uint8 or float32)
@@ -22,8 +21,8 @@ class ImageWithMeta:
         dec_0: optical axis Dec center (degrees)
         roll_deg: rotation about optical axis (degrees, positive = CCW)
         star_coords: (N, 2) array of star pixel coordinates [x, y]
-        star_vmag: (N,) array of star visual magnitudes
-        star_hr_id: (N,) array of Harvard Revised catalog IDs
+        star_vmag: (N,) array of magnitudes in the input catalog's band
+        star_hr_id: (N,) array of source IDs, with the historical field name
         catalog_path: path to the source catalog (if applicable)
         extra: dict for arbitrary additional metadata
     """

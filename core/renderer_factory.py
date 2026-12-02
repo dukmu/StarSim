@@ -10,7 +10,6 @@ from .physics_sensor import PhysicsSensorParams
 from .star_image import BaseStarImage
 from .physics_star_image import PhysicsStarImage
 from .psf import GaussianPSF
-from .physics_psf import PhysicsGaussianPSF
 
 
 def create_sensor(config: dict) -> SensorParams:
@@ -50,6 +49,14 @@ def create_physics_sensor(config: dict) -> PhysicsSensorParams:
         read_noise_electrons=physics_cfg.get('read_noise_electrons', 283.0),
         sigma_psf=physics_cfg.get('sigma_psf', 0.85),
         sub_frame_dt_s=physics_cfg.get('sub_frame_dt_s', 0.005),
+        # Without this the bias silently stayed at its default of 0, so a
+        # configured bias_adu in YAML was ignored and zero-mean read noise was
+        # clipped at 0 (which reintroduces a positive pedestal).
+        bias_adu=physics_cfg.get('bias_adu', 0.0),
+        gain_e_per_adu=physics_cfg.get('gain_e_per_adu', 0.0),
+        zeropoint_mag=physics_cfg.get('zeropoint_mag'),
+        shot_noise=physics_cfg.get('shot_noise', True),
+        adc_dither=physics_cfg.get('adc_dither', True),
     )
     return physics
 
@@ -70,10 +77,12 @@ def create_renderer(config: dict, rng: np.random.Generator = None):
         physics_cfg = config.get('physics', {})
         sigma = physics_cfg.get('sigma_psf', 0.85)  # physics uses physics.sigma_psf
         renderer = PhysicsStarImage(physics_sensor=sensor, sigma=sigma, rng=rng)
-    else:
+    elif imaging_model == 'simple':
         sensor = create_sensor(config)
         psf_cfg = config.get('psf', {})
         sigma = psf_cfg.get('sigma', 4.45)
         renderer = BaseStarImage(psf=GaussianPSF(sigma=sigma))
+    else:
+        raise ValueError(f'Unknown imaging_model: {imaging_model!r}')
 
     return renderer, sensor

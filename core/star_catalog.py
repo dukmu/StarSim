@@ -1,6 +1,8 @@
 """Star catalog loaders."""
 
 from abc import ABC, abstractmethod
+import gzip
+from pathlib import Path
 import pandas as pd
 import numpy as np
 
@@ -13,19 +15,14 @@ class StarCatalog(ABC):
         """Load catalog stars.
 
         Returns:
-            ndarray of shape (N, 4) with columns [ra_deg, dec_deg, vmag, hr_id]
-            RA/Dec in degrees, Vmag is visual magnitude, HR is Harvard Revised number
+            ndarray of shape (N, 4) with columns [ra_deg, dec_deg, magnitude, source_id].
+            Magnitude passband and source ID are specific to the catalog.
         """
         pass
 
     def to_unit_sphere(self, ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
         """Convert RA/Dec (degrees) to unit sphere coordinates (x, y, z)."""
-        ra_rad = np.deg2rad(ra_deg)
-        dec_rad = np.deg2rad(dec_deg)
-        x = np.cos(dec_rad) * np.cos(ra_rad)
-        y = np.cos(dec_rad) * np.sin(ra_rad)
-        z = np.sin(dec_rad)
-        return np.stack([x, y, z], axis=1)
+        return sky_vectors(ra_deg, dec_deg)
 
     def to_ra_dec(self, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> tuple:
         """Convert unit sphere coords back to RA/Dec in degrees."""
@@ -37,26 +34,31 @@ class StarCatalog(ABC):
 
 
 class SAOCatalog(StarCatalog):
-    """Loads SAO star catalog from CSV.
+    """Read I/131A, normalized CSV, or StarSim's legacy Cartesian CSV."""
 
-    Expected columns: HR, J2000_RA, J2000_Dec, Vmag, code, x, y, z
-    The x, y, z columns are already unit-sphere coordinates.
-    """
-
-    def __init__(self, path: str):
+    def __init__(self, path):
         self.path = path
 
     def load(self) -> np.ndarray:
-        df = pd.read_csv(self.path)
-        # x, y, z are unit sphere coords already
-        # Convert back to RA/Dec for consistency
-        x = df['x'].values
-        y = df['y'].values
-        z = df['z'].values
-        ra_deg, dec_deg = self.to_ra_dec(x, y, z)
-        vmag = df['Vmag'].values
-        hr_id = df['HR'].values
-        return np.stack([ra_deg, dec_deg, vmag, hr_id], axis=1)
+        if is_csv(self.path):
+            df = pd.read_csv(self.path, dtype={'source_id': str, 'HR': str})
+            if 'source_id' in df:
+                return csv_table(df)
+            ra, dec = self.to_ra_dec(df['x'].to_numpy(), df['y'].to_numpy(), df['z'].to_numpy())
+            return catalog_array(np.column_stack((ra, dec, df['Vmag'])), df['HR'])
+
+        rows = []
+        with open_catalog_text(self.path) as source:
+            for line in source:
+                if line[6:7] == 'D' or not line.strip():
+                    continue
+                source_id = int(line[:6])
+                mag = float(line[80:84].strip() or '99.9')
+                if mag < 99:
+                    ra = np.rad2deg(float(line[183:193])) % 360
+                    dec = np.rad2deg(float(line[193:204]))
+                    rows.append((source_id, ra, dec, mag))
+        return native_rows(rows)
 
 
 class RandomCatalog(StarCatalog):
@@ -80,84 +82,133 @@ class RandomCatalog(StarCatalog):
         return np.stack([ra_deg, dec_deg, vmag, hr_id], axis=1)
 
 
-def project_stars_gnomonic(stars, fov, image_size, ra_0, dec_0, roll_deg=0.0):
-    """Gnomonic (tangent) projection of stars onto image plane.
+class CSVStarCatalog(StarCatalog):
+    """Read the shared simulator catalog with exact string source IDs."""
 
-    This is the proper astronomy projection used in star_proj.py.
+    def __init__(self, path):
+        self.path = path
 
-    Parameters:
-        stars: shape (n, 2), each row [ra_deg, dec_deg] in degrees
-        fov: field of view in degrees
-        image_size: image width/height in pixels (assumes square)
-        ra_0, dec_0: optical axis center in degrees
-        roll_deg: rotation about optical axis in degrees (positive = CCW)
+    def load(self) -> np.ndarray:
+        return csv_table(pd.read_csv(self.path, dtype={'source_id': str}))
 
-    Returns:
-        visible_stars: shape (m, 3), each row [index, u, v] pixel coords
-    """
-    # Convert to radians
-    ra = np.deg2rad(stars[:, 0])
-    dec = np.deg2rad(stars[:, 1])
-    ra_0_rad = np.deg2rad(ra_0)
-    dec_0_rad = np.deg2rad(dec_0)
-    fov_rad = np.deg2rad(fov)
 
-    # 1. Star unit vectors
-    x = np.cos(dec) * np.cos(ra)
-    y = np.cos(dec) * np.sin(ra)
-    z = np.sin(dec)
+class HipparcosCatalog(StarCatalog):
+    """Read native I/239 hip_main records (ICRS, J1991.25) or normalized CSV."""
 
-    # 2. Optical axis unit vector
-    x0 = np.cos(dec_0_rad) * np.cos(ra_0_rad)
-    y0 = np.cos(dec_0_rad) * np.sin(ra_0_rad)
-    z0 = np.sin(dec_0_rad)
+    def __init__(self, path):
+        self.path = path
 
-    # 3. Build tangent plane orthonormal basis vectors
-    if np.allclose(dec_0_rad, np.pi/2) or np.allclose(dec_0_rad, -np.pi/2):
-        e1 = np.array([1.0, 0, 0])
+    def load(self) -> np.ndarray:
+        if is_csv(self.path):
+            return CSVStarCatalog(self.path).load()
+        rows = []
+        with open_catalog_text(self.path) as source:
+            for line in source:
+                fields = line.split('|', 14)
+                if fields[0] != 'H' or len(fields) < 10:
+                    raise ValueError('Expected native Hipparcos I/239 records')
+                if all(fields[i].strip() for i in (5, 8, 9)):
+                    rows.append((int(fields[1]), float(fields[8]), float(fields[9]), float(fields[5])))
+        return native_rows(rows)
+
+
+def is_csv(path):
+    return Path(path).name.lower().endswith(('.csv', '.csv.gz'))
+
+
+def open_catalog_text(path):
+    if str(path).endswith('.gz'):
+        return gzip.open(path, 'rt', encoding='ascii')
+    return open(path, encoding='ascii')
+
+
+def native_rows(rows):
+    if not rows:
+        raise ValueError('Catalog has no valid positions with magnitudes')
+    ids, ra, dec, mag = zip(*rows)
+    return catalog_array(np.column_stack((ra, dec, mag)), ids)
+
+
+def csv_table(table):
+    mag_key = 'magnitude' if 'magnitude' in table else 'phot_g_mean_mag'
+    return catalog_array(table[['ra', 'dec', mag_key]].to_numpy(dtype=float), table['source_id'])
+
+
+def catalog_array(columns, source_ids):
+    columns = np.asarray(columns, dtype=float)
+    ids = [str(value).strip() for value in source_ids]
+    if (not len(ids) or not np.isfinite(columns).all()
+            or (np.abs(columns[:, 1]) > 90.000001).any()
+            or any(value in ('', 'nan', '<NA>', 'None') for value in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError('Catalog requires finite sky positions, magnitudes and unique source IDs')
+    stars = np.empty((len(ids), 4), dtype=object)
+    stars[:, :3] = columns
+    stars[:, 3] = ids
+    return stars
+
+
+CATALOG_READERS = {'sao': SAOCatalog, 'hip': HipparcosCatalog, 'hipparcos': HipparcosCatalog,
+                   'csv': CSVStarCatalog, 'gaia': CSVStarCatalog}
+
+
+def load_catalog(config, seed=None):
+    """Resolve a catalog configuration for either renderer."""
+    cfg = config['catalog']
+    kind = cfg['type'].lower()
+    if kind == 'random':
+        stars = RandomCatalog(n_stars=cfg.get('n_stars', 5000), seed=seed).load()
+        path = None
     else:
-        e1 = np.array([-y0, x0, 0])
-    e1 /= np.linalg.norm(e1)
+        if kind not in CATALOG_READERS:
+            raise ValueError(f'Unknown catalog type: {kind}')
+        path = Path(__file__).resolve().parents[1] / cfg['path']
+        if not path.is_file():
+            hint = ''
+            if kind in ('hip', 'hipparcos') and path.name == 'hipparcos_v6p2.csv':
+                hint = '\nRun python utils/download_catalog.py hip --max-mag 6.2 --output assets/hipparcos_v6p2.csv'
+            raise FileNotFoundError(f'Catalog file missing: {path}{hint}')
+        stars = CATALOG_READERS[kind](path).load()
+    if 'max_mag' in cfg:
+        stars = stars[np.asarray(stars[:, 2], dtype=float) <= cfg['max_mag']]
+        if not len(stars):
+            raise ValueError('Catalog magnitude filter removed all sources')
+    return stars, path
 
-    e2 = np.cross([x0, y0, z0], e1)
-    e2 /= np.linalg.norm(e2)
 
-    # 4. Visibility check
-    dot_product = x * x0 + y * y0 + z * z0
-    mask_visible = dot_product > 0
+def sky_vectors(ra_deg, dec_deg):
+    """ICRS directions as Cartesian unit vectors."""
+    ra, dec = np.deg2rad(ra_deg), np.deg2rad(dec_deg)
+    return np.stack((np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)), axis=-1)
 
-    # 5. Project onto tangent plane
-    theta_x = (x[mask_visible] * e1[0] + y[mask_visible] * e1[1] +
-               z[mask_visible] * e1[2]) / dot_product[mask_visible]
-    theta_y = (x[mask_visible] * e2[0] + y[mask_visible] * e2[1] +
-               z[mask_visible] * e2[2]) / dot_product[mask_visible]
 
-    # 6. Convert to pixel coordinates
-    pixel_scale = np.tan(fov_rad / 2) / (image_size / 2)
-    u = theta_x / pixel_scale
-    v = theta_y / pixel_scale
+def camera_basis(ra_deg, dec_deg, roll_deg):
+    """Rows are camera +x, +y and boresight in ICRS."""
+    ra, dec, roll = np.deg2rad([ra_deg, dec_deg, roll_deg])
+    east = np.array([-np.sin(ra), np.cos(ra), 0.0])
+    north = np.array([-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)])
+    c, s = np.cos(roll), np.sin(roll)
+    return np.stack((c * east - s * north, s * east + c * north, sky_vectors(ra_deg, dec_deg)))
 
-    # Apply roll rotation (rotation about optical axis)
-    if roll_deg != 0.0:
-        roll_rad = np.deg2rad(roll_deg)
-        cos_r = np.cos(roll_rad)
-        sin_r = np.sin(roll_rad)
-        u_rot = u * cos_r - v * sin_r
-        v_rot = u * sin_r + v * cos_r
-        u, v = u_rot, v_rot
 
-    # Center in image
-    u = image_size / 2 + u
-    v = image_size / 2 + v
+def focal_pixels(fov_deg, image_size):
+    return (image_size / 2) / np.tan(np.deg2rad(fov_deg) / 2)
 
-    # 7. Filter to image bounds
-    indices = np.where(mask_visible)[0]
-    valid_mask = (u >= 0) & (u < image_size) & (v >= 0) & (v < image_size)
-    final_indices = indices[valid_mask]
-    final_u = u[valid_mask]
-    final_v = v[valid_mask]
 
-    return np.column_stack([final_indices, final_u, final_v])
+def project_camera_vectors(vectors, fov_deg, image_size):
+    """Project positive-depth camera directions, with NaN behind the focal plane."""
+    xy = np.full((len(vectors), 2), np.nan)
+    front = vectors[:, 2] > 0
+    xy[front] = focal_pixels(fov_deg, image_size) * vectors[front, :2] / vectors[front, 2, None] + image_size / 2
+    return xy
+
+
+def project_stars_gnomonic(stars, fov, image_size, ra_0, dec_0, roll_deg=0.0):
+    """Return catalog row index and zero-based pixel position for in-frame stars."""
+    vectors = sky_vectors(stars[:, 0], stars[:, 1])
+    xy = project_camera_vectors(vectors @ camera_basis(ra_0, dec_0, roll_deg).T, fov, image_size)
+    keep = np.all((xy >= 0) & (xy < image_size), axis=1)
+    return np.column_stack((np.flatnonzero(keep), xy[keep]))
 
 
 class ProjectedStars:
@@ -197,9 +248,8 @@ class ProjectedStars:
             ProjectedStars with valid stars clipped to image bounds
         """
         # project_stars_gnomonic expects degrees, catalog_stars is already in degrees
-        result = project_stars_gnomonic(
-            catalog_stars[:, :2], sensor.fov_deg, sensor.image_size, ra_0, dec_0, roll_deg
-        )
+        radec = np.asarray(catalog_stars[:, :2], dtype=float)
+        result = project_stars_gnomonic(radec, sensor.fov_deg, sensor.image_size, ra_0, dec_0, roll_deg)
 
         if result.shape[0] == 0:
             # No visible stars
@@ -218,18 +268,12 @@ class ProjectedStars:
         v = result[:, 2]
 
         pixel_coords = np.stack([u, v], axis=1)
-        vmag = catalog_stars[indices, 2]
+        vmag = np.asarray(catalog_stars[indices, 2], dtype=float)
         hr_id = catalog_stars[indices, 3]
         valid = np.ones(len(indices), dtype=bool)
 
         # Compute inertial unit vectors for these stars
-        ra_rad = np.deg2rad(catalog_stars[indices, 0])
-        dec_rad = np.deg2rad(catalog_stars[indices, 1])
-        inertial = np.stack([
-            np.cos(dec_rad) * np.cos(ra_rad),
-            np.cos(dec_rad) * np.sin(ra_rad),
-            np.sin(dec_rad)
-        ], axis=1)
+        inertial = sky_vectors(*radec[indices].T)
 
         return cls(pixel_coords, vmag, hr_id, valid, indices, inertial_vectors=inertial)
 
@@ -260,12 +304,9 @@ class ProjectedStars:
         ra_deg = np.rad2deg(ra_rad)
         dec_deg = np.rad2deg(dec_rad)
 
-        # Build synthetic catalog [ra_deg, dec_deg, vmag, hr_id]
-        synthetic = np.stack([ra_deg, dec_deg, self.vmag, self.hr_id], axis=1)
-
         # Re-project with updated RA/Dec but same optical axis
         result = project_stars_gnomonic(
-            synthetic[:, :2], sensor.fov_deg, sensor.image_size, ra_0, dec_0, roll_deg
+            np.column_stack((ra_deg, dec_deg)), sensor.fov_deg, sensor.image_size, ra_0, dec_0, roll_deg
         )
 
         if result.shape[0] == 0:

@@ -1,6 +1,7 @@
 """Sensor parameters dataclass."""
 
 from dataclasses import dataclass, field
+from numbers import Integral
 import numpy as np
 
 
@@ -25,6 +26,10 @@ class SensorParams:
     scale_factor: float = field(init=False)  # pixels per mm
 
     def __post_init__(self):
+        if not isinstance(self.image_size, Integral) or self.image_size <= 0:
+            raise ValueError('image_size must be a positive integer')
+        if not 0 < self.fov_deg < 180 or not np.isfinite(self.focal_length_mm) or self.focal_length_mm <= 0:
+            raise ValueError('camera requires 0 < fov_deg < 180 and positive focal length')
         # sensor_size = 2 * f * tan(fov_rad / 2)
         fov_rad = np.deg2rad(self.fov_deg)
         self.sensor_size_mm = 2 * self.focal_length_mm * np.tan(fov_rad / 2.0)

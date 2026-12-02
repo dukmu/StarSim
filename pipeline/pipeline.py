@@ -43,7 +43,7 @@ class Pipeline:
         self._components.append(component)
         return self
 
-    def run(self, img: ImageWithMeta, rng=None) -> ImageWithMeta:
+    def run(self, img: ImageWithMeta, rng=None, stage='post_adc') -> ImageWithMeta:
         """Apply all noise components in sequence.
 
         Args:
@@ -56,6 +56,8 @@ class Pipeline:
         rng = rng or np.random.default_rng()
         result = img
         for component in self._components:
+            if getattr(component, 'stage', 'post_adc') != stage:
+                continue
             p = getattr(component, 'p', 1.0)
             if p >= 1.0 or rng.random() < p:
                 result = component.invoke(result, rng=rng)
@@ -85,14 +87,17 @@ class Pipeline:
         for item in chain:
             noise_type = item.get('type', '').lower()
             p = item.get('p', 1.0)
+            if not 0 <= p <= 1:
+                raise ValueError(f'{noise_type}.p must be between 0 and 1')
+            if noise_type == 'motion_blur':
+                continue
+            if noise_type not in NOISE_REGISTRY:
+                raise ValueError(f'Unknown noise component: {noise_type!r}')
             params = {k: v for k, v in item.items() if k not in ('type', 'p')}
-
-            if noise_type in NOISE_REGISTRY:
-                noise_cls = NOISE_REGISTRY[noise_type]
-                component = noise_cls(**params)
-                component.p = p
-                pipeline.add(component)
-            # motion_blur not in registry - renderer handles it, skip silently
+            component = NOISE_REGISTRY[noise_type](**params, p=p)
+            if getattr(component, 'stage', None) == 'pre_adc' and config.get('imaging_model') != 'physics':
+                raise ValueError('pre_adc stray light requires imaging_model: physics')
+            pipeline.add(component)
         return pipeline
 
     @classmethod

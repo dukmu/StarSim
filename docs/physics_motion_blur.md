@@ -1,118 +1,25 @@
-# Physics Motion Blur
+# 运动模糊
 
-## 功能说明
+两种模式对同一几何轨迹进行子曝光积分。设 $B_0$ 为曝光开始时从惯性系到相机系的旋转，$\omega_B$ 为相机机体系下的角速度。对于方向 $s_I$，曝光时刻 $t$ 的相机方向为
 
-在 physics 成像模型下，曝光期间星点相对传感器存在相对运动（卫星姿态变化），motion blur 通过在曝光时间内对星点轨迹进行分段子采样实现。
-
-## 实现原理
-
-### 物理模型
-
-卫星恒定角速度 `w = [wx, wy, wz]` rad/s，曝光时间 `T` 秒。星点在惯性坐标系中位置固定，但相机本体旋转导致星点在像素平面上移动。
-
-### 四元数解析解
-
-对于恒定角速度，四元数随时间演化的闭式解为：
-
-```
-q(t) = [sin(||w||*t/2) * w/||w||, cos(||w||*t/2)]
+```math
+s_B(t) = \exp(-[\omega_B]_\times t) B_0 s_I
 ```
 
-- `w/||w||` 是旋转轴单位向量
-- `||w||*t` 是时间 t 内的旋转角度
-- q4（标量分量）在最后
+其中 $B_0$ 已包含起始滚转角。相机 +x、+y 对应像素列、行的增长方向，+z 沿光轴。对正深度方向做 TAN 投影。视频流每帧重新计算起始姿态和瞬时角速度，曝光窗口内采用恒定机体系角速度的全局快门模型。
 
-### 子帧采样流程
+程序按视场角、PSF 半径和曝光扫过的角度预选星点，允许星点在快门打开后进入画幅。子曝光取中点，按视场内的 0.5 px 像面位移上限确定步数。物理模式也遵守 `sub_frame_dt_s`。简单模式平均累加子曝光，源的完整拖尾积分亮度与静态帧相近。物理模式对积分后的光电子期望采样，通过视场外的光斑裁切处理部分入场的轨迹。
 
-1. 将曝光时间 `T` 划分为 `N` 个子帧，`dt = T / N`
-2. 对每个子帧 `i`（时间 `t_i = (i + 0.5) * dt`，取中点）：
-   - 计算精确四元数 `q(t_i)`
-   - 转换为旋转矩阵 `A_BI`
-   - 用 `A_BI` 重新投影所有星点到当前姿态
-   - 渲染子帧（光子噪声独立采样）
-3. 累积所有子帧的电子计数
+运动帧 JSON 保存 `sub_exposures`、`star_position_reference=exposure_centroid`，以及每颗星的 `start_xy`、`mid_xy`、`end_xy`。端点在画幅外时仍保留投影坐标，在相机后方时记为 `null`。输出质心按进入画幅的贡献加权，可与图像测量比对。
 
-```
-                         t=0              t=T
-Exposure T:  |------------|------|------|------|
-             subframe 0   SF1    SF2    SF3   ...
-                          mid    mid    mid
-```
+## 验证样本
 
-## 关键代码
+| 场景 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 物理模式纯光轴滚转，128 px，0.25 s，0.12 rad/s | 中心星偏离约 6.7 px | 种子 21 的质心为 (63.997, 63.991)，理论位置为 (64, 64) |
+| 物理模式曝光中入场，起始 x = 132 | 无信号 | 星迹出现，测量质心 x = 118.68，标签 x = 118.62 |
+| 简单模式相机 Y 轴转动，星迹完整留在画幅 | 积分亮度约 4,685 | 积分亮度约 1,297，与静态帧一致 |
 
-### `_quaternion_at_time`
+下图使用合成星场和放大的角速度展示轨迹。最下面一行给出三种杂散光强度场，供比较空间形态。它们是可配置的经验分布，尚未经具体镜头、遮光罩和外场光源标定。
 
-```python
-def _quaternion_at_time(self, w: np.ndarray, t: float) -> np.ndarray:
-    """计算时刻 t 的四元数（解析解）"""
-    w_norm = np.linalg.norm(w)
-    if w_norm < 1e-8:
-        return np.array([0.0, 0.0, 0.0, 1.0])  # 恒定姿态（无旋转）
-    angle = w_norm * t
-    axis = w / w_norm
-    return np.concatenate([axis * np.sin(angle / 2), [np.cos(angle / 2)]])
-```
-
-### `_render_with_motion_blur`
-
-```python
-def _render_with_motion_blur(self, projected_stars, physics_sensor,
-                             ra_0, dec_0, roll_deg,
-                             wx_rad_s, wy_rad_s, wz_rad_s, exposure_time_s):
-    w = np.array([wx_rad_s, wy_rad_s, wz_rad_s])
-    n_subframes = max(2, int(exposure_time_s / physics_sensor.sub_frame_dt_s))
-    dt = exposure_time_s / n_subframes
-
-    accumulated = np.zeros((physics_sensor.image_size, physics_sensor.image_size),
-                          dtype=np.float64)
-
-    for i in range(n_subframes):
-        t = (i + 0.5) * dt  # 子帧中点
-        q = self._quaternion_at_time(w, t)
-        A_BI = q_to_a(q)
-
-        current_stars = projected_stars.reproject(A_BI, physics_sensor, ra_0, dec_0, roll_deg)
-
-        sub_image = np.zeros((physics_sensor.image_size, physics_sensor.image_size),
-                            dtype=np.float64)
-        self._render_stars_to_image(sub_image, current_stars, physics_sensor, dt)
-        accumulated += sub_image
-
-    return accumulated
-```
-
-## 配置关联
-
-`noise_chain` 中的 `motion_blur` 配置项控制 motion blur 行为：
-
-```yaml
-noise_chain:
-  - type: motion_blur
-    wx_rad_range: [-0.035, 0.035]   # X轴角速度范围 rad/s
-    wy_rad_range: [-0.035, 0.035]   # Y轴角速度范围
-    wz_rad_range: [-0.005, 0.005]   # Z轴（光轴）角速度范围
-    p: 0.5                          # 启用概率
-```
-
-角速度在 `generate_one_image` 中按均匀分布从 `wx_rad_range` 等范围采样。
-
-## 已知问题
-
-### 最亮星的非对称拖尾
-
-最亮的星（vmag ~4.3）显示为一侧非常亮、另一侧暗的轨迹。
-
-复现
-
-```
-python cli.py -o ./output --num-images 10 --config config/physics_realistic.yaml --workers 8 --seed 8990
-/home/shefrin/StarSim/output/images/00000.png
-```
-
-可能原因：
-1. **ADC 量化效应**：8-bit ADC，FWC=8500 电子，每级约 33 电子。亮星电子计数跨越多个量化 bins，子帧采样位置不同导致不对称。
-2. **出界损失**：星点移出传感器边界时，只损失一侧能量。
-3. **泊松噪声非对称性**：对于亮源，泊松分布近似对称，但有限子帧数导致采样密度不均匀。
-
-下一步排查方向：在小传感器（32x32）上隔离测试，检查量化前（浮点电子计数）是否存在不对称性。
+![两种模式下的子曝光拖尾和三种杂散光形态](validation_samples.png)

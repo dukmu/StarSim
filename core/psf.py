@@ -1,6 +1,7 @@
 """PSF models for star rendering."""
 
 from abc import ABC, abstractmethod
+import math
 import numpy as np
 
 
@@ -36,15 +37,16 @@ class GaussianPSF(PSFInterface):
     """
 
     def __init__(self, sigma: float = 0.45):
+        if not math.isfinite(sigma) or sigma <= 0:
+            raise ValueError('PSF sigma must be finite and positive')
         self.sigma = sigma
+        self.radius = math.ceil(3 * sigma)
 
     def generate(self, center_x: float, center_y: float, amplitude: float,
                  image_size: int) -> tuple:
-        radius = int(np.ceil(3 * self.sigma))
-        x_min = max(0, int(center_x) - radius)
-        x_max = min(image_size, int(center_x) + radius + 1)
-        y_min = max(0, int(center_y) - radius)
-        y_max = min(image_size, int(center_y) + radius + 1)
+        x, y = math.floor(center_x), math.floor(center_y)
+        x_min, x_max = max(0, x - self.radius), min(image_size, x + self.radius + 1)
+        y_min, y_max = max(0, y - self.radius), min(image_size, y + self.radius + 1)
 
         if x_min >= x_max or y_min >= y_max:
             return np.zeros((0, 0), dtype=np.float32), (0, 0, 0, 0)

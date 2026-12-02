@@ -1,12 +1,12 @@
 """StarSim - Star image simulation with configurable noise pipeline.
 
 Example usage:
-    from StarSim.core import SensorParams, SAOCatalog, BaseStarImage, ImageWithMeta
+    from StarSim.core import SensorParams, HipparcosCatalog, BaseStarImage
     from StarSim.noise import GaussianNoise, SaltPepperNoise
     from StarSim.pipeline import Pipeline
 
     sensor = SensorParams(image_size=256, fov_deg=8.0)
-    catalog = SAOCatalog('StarSim/assets/sao_sample_vmag6.2_th019.csv')
+    catalog = HipparcosCatalog('StarSim/assets/hipparcos_v6p2.csv')
     stars = catalog.load()
 
     # Motion blur is integrated into the renderer
@@ -28,6 +28,9 @@ from .core import (
     SensorParams,
     PhysicsSensorParams,
     SAOCatalog,
+    HipparcosCatalog,
+    CSVStarCatalog,
+    load_catalog,
     RandomCatalog,
     ProjectedStars,
     PSFInterface,
@@ -57,6 +60,9 @@ __all__ = [
     'PhysicsSensorParams',
     # core - catalog
     'SAOCatalog',
+    'HipparcosCatalog',
+    'CSVStarCatalog',
+    'load_catalog',
     'RandomCatalog',
     'ProjectedStars',
     # core - PSF

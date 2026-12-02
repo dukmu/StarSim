@@ -14,19 +14,20 @@ physics:
   v_bandwidth_um: 0.089
   fwc_electrons: 8500
   bit_depth: 8
-  dark_current_eps: 340.0
-  read_noise_electrons: 283.0
+  dark_current_eps: 0.0
+  read_noise_electrons: 0.0
   sigma_psf: 0.5
   sub_frame_dt_s: 0.005
-  exposure_time_range: [0.5, 1.0]
 
 noise_chain: []
 
 camera_pose:
+  exposure_time_range_s: [0.5, 1.0]
   ra_range: [0.0, 360.0]
   dec_range: [-85.0, 85.0]
   roll_range: [0.0, 360.0]
 
 catalog:
-  type: sao
-  path: assets/sao_sample_vmag6.2_th019.csv
+  type: hip
+  namespace: Hipparcos
+  path: assets/hipparcos_v6p2.csv

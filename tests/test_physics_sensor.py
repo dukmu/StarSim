@@ -75,10 +75,9 @@ class TestPhysicsSensorParams:
     def test_dark_noise_electrons(self):
         """Dark noise includes dark current and read noise."""
         ps = PhysicsSensorParams(dark_current_eps=340.0, read_noise_electrons=283.0)
-        noise = ps.dark_noise_electrons(exposure_time_s=0.1)
-        # Dark current: 340 * 0.1 = 34 electrons
-        # Read noise: random in [0, 283]
-        assert 34 <= noise <= 34 + 283
+        noise = ps.dark_noise_electrons(0.1, (50_000,), np.random.default_rng(13))
+        assert noise.mean() == pytest.approx(34, abs=5)
+        assert noise.var() == pytest.approx(34 + 283**2, rel=0.03)
 
     def test_to_dict(self):
         """to_dict includes all physics params."""

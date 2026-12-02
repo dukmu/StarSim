@@ -37,5 +37,6 @@ noise_chain:
     p: 1.0
 
 catalog:
-  type: sao
-  path: assets/sao_sample_vmag6.2_th019.csv
+  type: hip
+  namespace: Hipparcos
+  path: assets/hipparcos_v6p2.csv

@@ -43,7 +43,9 @@ pip-delete-this-directory.txt
 *.sqlite
 *.db
 
-assets/
+/assets/*
+!/assets/README.md
+.pytest_cache/
 output_*/
 output-*/
 output/
